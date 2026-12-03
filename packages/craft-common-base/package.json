@@ -1,0 +1,110 @@
+{
+  "name": "craft-common-base",
+  "version": "0.20.6",
+  "description": "Capability contracts and shared deterministic primitives",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./bm25": {
+      "types": "./dist/bm25.d.ts",
+      "default": "./dist/bm25.js"
+    },
+    "./capability-protocol": {
+      "types": "./dist/capability-protocol.d.ts",
+      "default": "./dist/capability-protocol.js"
+    },
+    "./context-assets": {
+      "types": "./dist/context-assets.d.ts",
+      "default": "./dist/context-assets.js"
+    },
+    "./digest": {
+      "types": "./dist/digest.d.ts",
+      "default": "./dist/digest.js"
+    },
+    "./embedding-retrieval": {
+      "types": "./dist/embedding-retrieval.d.ts",
+      "default": "./dist/embedding-retrieval.js"
+    },
+    "./index": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./keyword-retrieval": {
+      "types": "./dist/keyword-retrieval.d.ts",
+      "default": "./dist/keyword-retrieval.js"
+    },
+    "./memory-temporal-policy": {
+      "types": "./dist/memory-temporal-policy.d.ts",
+      "default": "./dist/memory-temporal-policy.js"
+    },
+    "./model-compat": {
+      "types": "./dist/model-compat.d.ts",
+      "default": "./dist/model-compat.js"
+    },
+    "./retrieval-contract": {
+      "types": "./dist/retrieval-contract.d.ts",
+      "default": "./dist/retrieval-contract.js"
+    },
+    "./retrieval-excerpt": {
+      "types": "./dist/retrieval-excerpt.d.ts",
+      "default": "./dist/retrieval-excerpt.js"
+    },
+    "./retrieval-port": {
+      "types": "./dist/retrieval-port.d.ts",
+      "default": "./dist/retrieval-port.js"
+    },
+    "./retrieval-terms": {
+      "types": "./dist/retrieval-terms.d.ts",
+      "default": "./dist/retrieval-terms.js"
+    },
+    "./scope-policy": {
+      "types": "./dist/scope-policy.d.ts",
+      "default": "./dist/scope-policy.js"
+    },
+    "./validation": {
+      "types": "./dist/validation.d.ts",
+      "default": "./dist/validation.js"
+    },
+    "./workflow": {
+      "types": "./dist/workflow.d.ts",
+      "default": "./dist/workflow.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=23"
+  },
+  "dependencies": {
+    "craft-common-store-local": "0.21.2"
+  },
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "devDependencies": {
+    "@types/node": ">=23 <26",
+    "typescript": ">=5.8 <7"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wdx9413/craft-common.git"
+  },
+  "homepage": "https://github.com/wdx9413/craft-common#readme",
+  "bugs": {
+    "url": "https://github.com/wdx9413/craft-common/issues"
+  }
+}

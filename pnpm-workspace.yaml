@@ -1,0 +1,7 @@
+packages:
+  - packages/*
+linkWorkspacePackages: false
+excludeLinksFromLockfile: false
+minimumReleaseAgeExclude:
+  - craft-common-store-local@0.21.0 || 0.21.2
+  - 'craft-common-base@0.20.5'
