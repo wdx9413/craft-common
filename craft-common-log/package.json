@@ -42,6 +42,10 @@
       "types": "./dist/telemetry.d.ts",
       "default": "./dist/telemetry.js"
     },
+    "./task-effect-sample-plan": {
+      "types": "./dist/task-effect-sample-plan.d.ts",
+      "default": "./dist/task-effect-sample-plan.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -52,8 +56,8 @@
     "node": ">=23"
   },
   "dependencies": {
-    "craft-common-store-local": "0.21.2",
-    "craft-common-base": "0.20.5"
+    "craft-common-store-local": "0.21.3",
+    "craft-common-base": "0.20.6"
   },
   "license": "MIT",
   "publishConfig": {

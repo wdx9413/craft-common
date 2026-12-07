@@ -8,68 +8,64 @@ importers:
 
   .: {}
 
-  packages/craft-common-base:
+  craft-common-base:
     dependencies:
       craft-common-store-local:
-        specifier: 0.21.2
-        version: 0.21.2
+        specifier: 0.21.3
+        version: 0.21.3
     devDependencies:
       '@types/node':
         specifier: '>=23 <26'
-        version: 25.9.9
+        version: 25.9.12
       typescript:
         specifier: '>=5.8 <7'
         version: 6.0.3
 
-  packages/craft-common-log:
+  craft-common-log:
     dependencies:
       craft-common-base:
-        specifier: 0.20.5
-        version: 0.20.5
+        specifier: 0.20.6
+        version: 0.20.6
       craft-common-store-local:
-        specifier: 0.21.2
-        version: 0.21.2
+        specifier: 0.21.3
+        version: 0.21.3
     devDependencies:
       '@types/node':
         specifier: '>=23 <26'
-        version: 25.9.9
+        version: 25.9.12
       typescript:
         specifier: '>=5.8 <7'
         version: 6.0.3
 
-  packages/craft-common-ontology:
+  craft-common-ontology:
     devDependencies:
       '@types/node':
         specifier: '>=23 <26'
-        version: 25.9.9
+        version: 25.9.12
       typescript:
         specifier: '>=5.8 <7'
         version: 6.0.3
 
-  packages/craft-common-store-local:
+  craft-common-store-local:
     devDependencies:
       '@types/node':
         specifier: '>=23 <26'
-        version: 25.9.9
+        version: 25.9.12
       typescript:
         specifier: '>=5.8 <7'
         version: 6.0.3
 
 packages:
 
-  '@types/node@25.9.9':
-    resolution: {integrity: sha512-b4e2xxj/yMeT2hNlD6x7zNFiQK2Dlmkb9CQ6v3/1G2RezKN4YS2lcEv8lzGm1mhs4f2lM4yNAMI/zUDBZBBt7w==}
+  '@types/node@25.9.12':
+    resolution: {integrity: sha512-49uWGmIcvfuuEnFIm83Pn7MGcDvdY8UQ3v3DF4O0ouWbElWTaT/HudacSntQwFrnLAgiMoKtXEVV5dFC+DZ2cQ==}
 
-  craft-common-base@0.20.5:
-    resolution: {integrity: sha512-r1KgcAWMY3d8XO8m+NVpd+mWH6MMjmC9iw4iy5V0oJwk4pyiWQSZyyJcJqs+wbWMGhuOefCMz2BZHoXUlJvGnw==}
+  craft-common-base@0.20.6:
+    resolution: {integrity: sha512-/q7PHR1vMFuErN7couVGz8fjUSkWnaOPdT95K/R5spC6jGnVGEjiPVFoCDiqLFhAL4LYUy5GjTWiQfr826W5wQ==}
     engines: {node: '>=23'}
 
-  craft-common-store-local@0.21.0:
-    resolution: {integrity: sha512-RU1wWC1fmFaH7P1dcCglOyjjCq8nV4eofwADstKsogKh4Gwlz4ene9iCuOD8WxWb/588tS7JkAJRTq+jcX70KA==}
-    engines: {node: '>=23'}
-
-  craft-common-store-local@0.21.2:
-    resolution: {integrity: sha512-MmAxLz3dmIIWUKSkVO+RZrSwttpXR+5B0cJUm8rc4VpKxZ4E+W/J8KGJIftYa0H9Akp0fTaU3qmOk63HviBQLQ==}
+  craft-common-store-local@0.21.3:
+    resolution: {integrity: sha512-EfK7gcx7iBtrDW1zz5Bgjd2OZEI6GGGtbxI43vtr/65rYtEqS6b8Y4jKsLyxpTHAwyBH857uB37UBelBKC+75g==}
     engines: {node: '>=23'}
 
   typescript@6.0.3:
@@ -82,17 +78,15 @@ packages:
 
 snapshots:
 
-  '@types/node@25.9.9':
+  '@types/node@25.9.12':
     dependencies:
       undici-types: 7.24.6
 
-  craft-common-base@0.20.5:
+  craft-common-base@0.20.6:
     dependencies:
-      craft-common-store-local: 0.21.0
+      craft-common-store-local: 0.21.3
 
-  craft-common-store-local@0.21.0: {}
-
-  craft-common-store-local@0.21.2: {}
+  craft-common-store-local@0.21.3: {}
 
   typescript@6.0.3: {}
 

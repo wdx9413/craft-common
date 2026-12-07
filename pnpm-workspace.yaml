@@ -1,7 +1,10 @@
 packages:
-  - packages/*
+  - craft-common-base
+  - craft-common-log
+  - craft-common-ontology
+  - craft-common-store-local
 linkWorkspacePackages: false
 excludeLinksFromLockfile: false
 minimumReleaseAgeExclude:
-  - craft-common-store-local@0.21.0 || 0.21.2
-  - 'craft-common-base@0.20.5'
+  - craft-common-store-local@0.21.0 || 0.21.2 || 0.21.3
+  - craft-common-base@0.20.5 || 0.20.6

@@ -35,7 +35,7 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/wdx9413/craft-common.git",
-    "directory": "packages/craft-common-ontology"
+    "directory": "craft-common-ontology"
   },
   "homepage": "https://github.com/wdx9413/craft-common#readme",
   "bugs": {

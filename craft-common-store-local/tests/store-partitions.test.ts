@@ -572,7 +572,7 @@ test("Notes normal entry writes project usage and candidate into project storage
   const store = await open();
   const projectId = `project:${"b".repeat(64)}`;
   const project = registerProject(store, projectId);
-  const { CraftNotesRegistry } = await import("../../../../craft-capability/capability/craft-notes/craft-note-lifecycle.ts");
+  const { CraftNotesRegistry } = await import("@craft/craft-notes/craft-note-lifecycle");
   const notes = new CraftNotesRegistry(store);
   notes.createDevice({ id: "local", note: "Local device" });
   const result = notes.observeDirectory({ device_id: "local", path: project, project_id: projectId, task_id: "task", session_id: "session", outcome: "completed" });
@@ -595,7 +595,7 @@ test("Notes keeps remote and out-of-project paths pending instead of assigning p
   const projectId = `project:${"c".repeat(64)}`;
   const project = registerProject(store, projectId);
   const outside = join(store.paths.root, "outside"); mkdirSync(outside);
-  const { CraftNotesRegistry } = await import("../../../../craft-capability/capability/craft-notes/craft-note-lifecycle.ts");
+  const { CraftNotesRegistry } = await import("@craft/craft-notes/craft-note-lifecycle");
   const notes = new CraftNotesRegistry(store);
   notes.createDevice({ id: "local", note: "Local" });
   notes.createDevice({ id: "remote", note: "Remote" });
