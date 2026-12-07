@@ -1,6 +1,6 @@
 {
   "name": "craft-common-base",
-  "version": "0.20.6",
+  "version": "0.25.0",
   "description": "Capability contracts and shared deterministic primitives",
   "type": "module",
   "main": "./dist/index.js",
@@ -74,7 +74,11 @@
       "types": "./dist/workflow.d.ts",
       "default": "./dist/workflow.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./product-descriptor": {
+      "types": "./dist/product-descriptor.d.ts",
+      "default": "./dist/product-descriptor.js"
+    }
   },
   "files": [
     "dist",
@@ -84,7 +88,7 @@
     "node": ">=23"
   },
   "dependencies": {
-    "craft-common-store-local": "0.21.3"
+    "craft-common-store-local": "0.24.0"
   },
   "license": "MIT",
   "publishConfig": {

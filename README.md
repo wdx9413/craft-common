@@ -33,3 +33,14 @@ node node_modules/.pnpm/typescript@6.0.3/node_modules/typescript/bin/tsc --noEmi
 node node_modules/.pnpm/typescript@6.0.3/node_modules/typescript/bin/tsc --noEmit -p craft-common-store-local/tsconfig.json
 node node_modules/.pnpm/typescript@6.0.3/node_modules/typescript/bin/tsc --noEmit -p craft-common-ontology/tsconfig.json
 ```
+
+### 覆盖率清单门禁
+
+```text
+pnpm run test:coverage:inventory      # Windows: py scripts/coverage-inventory.py
+```
+
+该门禁要求每个包的每个源文件都在 `scripts/coverage-inventory.py` 的 `TRACKED` 里登记，并达到 100% 行/函数/分支覆盖；目录缺失、源文件未登记、覆盖记录无法归属、零文件扫描一律失败。
+
+**当前状态**：`craft-common-base`、`craft-common-log`、`craft-common-ontology` 已完整；`craft-common-store-local` 仍有历史覆盖率缺口（8 个文件），因此该门禁**暂不接入默认 `test` 链**——它现在能失败，接入即红。补齐 store-local 的测试后再把它并入默认链。
+

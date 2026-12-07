@@ -1,6 +1,6 @@
 {
   "name": "craft-common",
-  "version": "0.20.4",
+  "version": "0.25.0",
   "private": true,
   "description": "Independent pnpm monorepo for Craft common packages",
   "packageManager": "pnpm@11.19.0",
@@ -9,7 +9,8 @@
   },
   "scripts": {
     "test:coverage": "pnpm --filter craft-common-ontology run test",
-    "test:e2e": "node ../.tools/verify-craft-coverage.mjs"
+    "test:e2e": "node ../.tools/verify-craft-coverage.mjs",
+    "test:coverage:inventory": "python3 scripts/coverage-inventory.py"
   },
   "license": "MIT"
 }

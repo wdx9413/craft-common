@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Inventory and gate full line/branch/function coverage for this monorepo.
 
-Every non-declaration `.ts` file under `packages/*/src` must be listed in
+Every non-declaration `.ts` file under `<package>/src` must be listed in
 `TRACKED` together with the test files that exercise it. The gate runs one
 `node --test` process per package, so each package's coverage thresholds are
 evaluated against that package's own sources only, and fails when a source
@@ -38,6 +38,7 @@ TRACKED: dict[str, list[str]] = {
     "craft-common-base/src/keyword-retrieval.ts": ["tests/retrieval.test.ts"],
     "craft-common-base/src/memory-temporal-policy.ts": ["tests/temporal.test.ts"],
     "craft-common-base/src/model-compat.ts": ["tests/model-compat.test.ts"],
+    "craft-common-base/src/product-descriptor.ts": ["tests/product-descriptor.test.ts"],
     "craft-common-base/src/retrieval-contract.ts": ["tests/retrieval.test.ts"],
     "craft-common-base/src/retrieval-excerpt.ts": ["tests/excerpt.test.ts"],
     "craft-common-base/src/retrieval-port.ts": ["tests/retrieval.test.ts"],
@@ -48,6 +49,7 @@ TRACKED: dict[str, list[str]] = {
     "craft-common-log/src/cost-ledger.ts": ["tests/cost-ledger.test.ts"],
     "craft-common-log/src/evaluation-contract.ts": ["tests/evaluation-contract.test.ts"],
     "craft-common-log/src/index.ts": ["tests/index.test.ts"],
+    "craft-common-log/src/task-effect-sample-plan.ts": ["tests/task-effect-sample-plan.test.ts"],
     "craft-common-log/src/journal-sink.ts": ["tests/journal-sink.test.ts"],
     "craft-common-log/src/operation.ts": ["tests/operation.test.ts"],
     "craft-common-log/src/otlp.ts": ["tests/otlp.test.ts"],
@@ -55,6 +57,7 @@ TRACKED: dict[str, list[str]] = {
     "craft-common-log/src/telemetry.ts": ["tests/telemetry.test.ts"],
     "craft-common-ontology/src/concepts.ts": ["tests/validation.test.ts"],
     "craft-common-ontology/src/index.ts": ["tests/index.test.ts"],
+    "craft-common-ontology/src/evolution.ts": ["tests/evolution.test.ts"],
     "craft-common-ontology/src/value-gate.ts": ["tests/value-gate.test.ts"],
     "craft-common-ontology/src/validation.ts": ["tests/validation.test.ts"],
     "craft-common-store-local/src/codebase-shards.ts": ["tests/codebase-shards.test.ts"],
@@ -62,6 +65,7 @@ TRACKED: dict[str, list[str]] = {
     "craft-common-store-local/src/context-access-guard.ts": ["tests/context-access-guard.test.ts"],
     "craft-common-store-local/src/index.ts": ["tests/index.test.ts"],
     "craft-common-store-local/src/paths.ts": ["tests/paths.test.ts"],
+    "craft-common-store-local/src/record-files.ts": ["tests/store-file-records.test.ts"],
     "craft-common-store-local/src/sqlite-busy-timeout.ts": ["tests/sqlite-busy-timeout.test.ts"],
     "craft-common-store-local/src/store-migrations.ts": ["tests/store-migrations.test.ts"],
     "craft-common-store-local/src/store-schema.ts": ["tests/index.test.ts"],
@@ -74,10 +78,16 @@ PACKAGES = ["craft-common-base", "craft-common-log", "craft-common-ontology", "c
 
 def source_files(package: str) -> list[str]:
     files = []
-    for source in sorted((ROOT / "packages" / package / "src").glob("**/*.ts")):
+    source_root = ROOT / package / "src"
+    if not source_root.is_dir():
+        # A package whose sources cannot be found is a broken checkout, not a
+        # package with nothing to cover. Returning an empty list here would let
+        # a missing directory pass the gate.
+        raise FileNotFoundError(f"{package}/src is missing; an unscannable package cannot pass the gate")
+    for source in sorted(source_root.glob("**/*.ts")):
         if source.name.endswith(".d.ts"):
             continue
-        files.append(f"{package}/{source.relative_to(ROOT / 'packages' / package).as_posix()}")
+        files.append(f"{package}/{source.relative_to(ROOT / package).as_posix()}")
     return files
 
 
@@ -110,18 +120,38 @@ def uncovered_ranges(entry: dict[str, object]) -> list[tuple[int, int]]:
     return uncovered
 
 
-def coverage_report(coverage_dir: Path) -> dict[str, dict[str, object]]:
+def coverage_report(coverage_dir: Path, tracked: set[str]) -> tuple[dict[str, dict[str, object]], list[str]]:
+    """Returns the coverage entries and the records that fall outside the inventory.
+
+    A coverage record that names a source file this gate does not track is a
+    gap in the measurement, not a detail to drop: the file was loaded but is
+    excluded from the tracked set, so its coverage was never graded.
+    """
     files: dict[str, dict[str, object]] = {}
+    unattributed: list[str] = []
     for name in sorted(coverage_dir.glob("*.json")):
         payload = json.loads(name.read_text(encoding="utf-8"))
         for script in payload.get("result", []):
             url = script.get("url", "")
-            if not url.startswith("file:") or "/src/" not in url:
+            if not url.startswith("file:"):
                 continue
             path = url[len("file://"):]
-            entry = files.setdefault(path, {"ranges": []})
+            if "/src/" not in path:
+                continue
+            # A file URL on Windows carries a leading slash before the drive
+            # letter ("/D:/..."), which no path helper accepts.
+            absolute = path[1:] if len(path) > 2 and path[0] == "/" and path[2] == ":" else path
+            absolute = absolute.replace("/", os.sep).replace("\\", os.sep)
+            try:
+                relative = Path(os.path.relpath(absolute, ROOT)).as_posix()
+            except ValueError:
+                relative = absolute.replace(os.sep, "/")
+            if relative not in tracked:
+                unattributed.append(relative)
+                continue
+            entry = files.setdefault(absolute, {"ranges": []})
             entry["ranges"].extend(script.get("functions", []))  # type: ignore[union-attr]
-    return files
+    return files, unattributed
 
 
 def line_of(source: str, offset: int) -> int:
@@ -146,16 +176,25 @@ def main() -> int:
     for path, tests in TRACKED.items():
         package = package_of(path)
         for test in tests:
-            if not (ROOT / "packages" / package / test).exists():
+            if not (ROOT / package / test).exists():
                 failures.append(f"MISSING TEST {test} for {path}")
     if failures:
         print("\n".join(failures), file=sys.stderr)
         return 2
 
     exit_code = 0
+    package_status: list[tuple[str, bool]] = []
     for package in PACKAGES:
-        sources = sorted((ROOT / "packages" / path) for path in TRACKED if package_of(path) == package)
-        tests = sorted({(ROOT / "packages" / package / test) for path in TRACKED if package_of(path) == package for test in TRACKED[path]})
+        sources = sorted((ROOT / path) for path in TRACKED if package_of(path) == package)
+        tests = sorted({(ROOT / package / test) for path in TRACKED if package_of(path) == package for test in TRACKED[path]})
+        if not sources:
+            # A package with no tracked sources would report "100% coverage" of
+            # nothing. That is the same false green as a missing directory.
+            print(f"NO SOURCES {package}: nothing to cover is not a passing gate", file=sys.stderr)
+            exit_code = 1
+            package_status.append((package, False))
+            continue
+        package_exit = 0
         coverage_dir = (Path(args.coverage_dir).resolve() / package) if args.coverage_dir else Path(tempfile.mkdtemp(prefix=f"coverage-{package}-"))
         coverage_dir.mkdir(parents=True, exist_ok=True)
         command = build_command(sources, tests)
@@ -166,19 +205,31 @@ def main() -> int:
         result = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
         print((result.stdout or "") + (result.stderr or ""))
         if result.returncode != 0:
-            exit_code = 1
-        for path, entry in coverage_report(coverage_dir).items():
+            package_exit = 1
+        coverage, unattributed = coverage_report(coverage_dir, {path for path in TRACKED if package_of(path) == package})
+        for url in unattributed:
+            print(f"UNATTRIBUTED COVERAGE {url}: a loaded source file is outside this gate's inventory", file=sys.stderr)
+            package_exit = 1
+        for path, entry in coverage.items():
             source = Path(path)
             if not source.exists():
+                print(f"MISSING SOURCE {path}: coverage was recorded for a file that does not exist", file=sys.stderr)
+                package_exit = 1
                 continue
             text = source.read_text(encoding="utf-8", errors="replace")
             missing = sorted({(line_of(text, start), line_of(text, end)) for start, end in uncovered_ranges(entry)})
             if missing:
-                exit_code = 1
+                package_exit = 1
                 listed = ", ".join(str(start) if start == end else f"{start}-{end}" for start, end in missing)
                 print(f"UNCOVERED {path}: {listed}", file=sys.stderr)
         if not args.coverage_dir:
             shutil.rmtree(coverage_dir, ignore_errors=True)
+        if package_exit:
+            exit_code = 1
+        package_status.append((package, package_exit == 0))
+    print("\n=== coverage inventory summary ===")
+    for package, passed in package_status:
+        print(f"{package}: {'complete' if passed else 'INCOMPLETE'}")
     return exit_code
 
 

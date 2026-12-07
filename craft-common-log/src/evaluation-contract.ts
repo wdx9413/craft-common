@@ -96,7 +96,6 @@ export type EvaluationReadStore = Pick<CraftStore, "get" | "list">;
 export class EvaluationContractKernel {
   private referenceReader: EvaluationReadStore;
   private readonly referenceSources = new Map<string, EvaluationReadStore>();
-  private referenceSourcesConfigured = false;
   private referencesStarted = false;
   /** Configured kinds must resolve through their authority; an omitted kind never silently falls back to Eval. */
   setReferenceSources(sources: ReadonlyMap<string, EvaluationReadStore>): void {
@@ -109,12 +108,13 @@ export class EvaluationContractKernel {
       if (existing && existing !== source) throw new Error(`Evaluation reference source is already configured for ${kind}`);
       this.referenceSources.set(kind, source);
     }
-    this.referenceSourcesConfigured = true;
+    // Once any source is configured, every kind must resolve through its own
+    // authority. Falling back to the Eval store would let a record kind be read
+    // from the wrong place, so an unconfigured kind fails instead.
     const resolve = (kind: string): EvaluationReadStore => {
       const source = this.referenceSources.get(kind);
       if (source) return source;
-      if (this.referenceSourcesConfigured) throw new Error(`Evaluation reference source is not configured for ${kind}`);
-      return this.store;
+      throw new Error(`Evaluation reference source is not configured for ${kind}`);
     };
     this.referenceReader = { get: (...args) => resolve(args[0]).get(...args), list: (...args) => resolve(args[0]).list(...args) };
   }
