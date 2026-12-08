@@ -7,6 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { CraftStore } from "../src/store.ts";
 import { craftPaths } from "../src/paths.ts";
+import { FILE_LINK_SKIP, FILE_LINKS, linkDirectory } from "./helpers/links.ts";
 
 test("project and lifecycle fences share a cross-process authority lock", async () => {
   const root = mkdtempSync(join(tmpdir(), "craft-project-fence-"));
@@ -204,7 +205,7 @@ test("root fence rejects replaced directories and changed ownership while acquir
   try {
     let called = false;
     store.setProjectLifecycleSource({ find: () => null, list: () => [], withProjectFenceLock: <T>(_id: string, operation: () => T): T => {
-      renameSync(project, old); symlinkSync(replacement, project);
+      renameSync(project, old); linkDirectory(replacement, project);
       return operation();
     } });
     assert.throws(() => store.withProjectRootWriteFence(project, () => { called = true; }), /root changed during write/u);
@@ -219,25 +220,31 @@ test("root fence rejects replaced directories and changed ownership while acquir
   } finally { store.close(); rmSync(root, { recursive: true, force: true }); }
 });
 
-test("project fence rejects linked lock locations and unverified alias digests", async () => {
+test("project fence rejects linked lock locations and unverified alias digests", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "craft-fence-unsafe-"));
   const project = join(root, "project"), outside = join(root, "outside"); mkdirSync(project); mkdirSync(outside);
   const store = await new CraftStore(craftPaths(join(root, "data"))).open();
   try {
     const lockDir = join(store.paths.runtimeDir, "project-write-fences");
-    symlinkSync(outside, lockDir);
+    linkDirectory(outside, lockDir);
     assert.throws(() => store.withProjectLifecycleFence("a", () => undefined), /fence directory is unsafe/u);
     unlinkSync(lockDir); mkdirSync(lockDir);
     const lockFile = join(lockDir, `${createHash("sha256").update("a").digest("hex")}.db`);
-    symlinkSync(join(outside, "target"), lockFile);
-    assert.throws(() => store.withProjectLifecycleFence("a", () => undefined), /fence file is unsafe/u);
-    unlinkSync(lockFile);
+    if (FILE_LINKS) {
+      symlinkSync(join(outside, "target"), lockFile);
+      assert.throws(() => store.withProjectLifecycleFence("a", () => undefined), /fence file is unsafe/u);
+      unlinkSync(lockFile);
+    } else {
+      // The directory-link case above already ran; this machine cannot express
+      // the file-link case, and saying so beats a silent pass.
+      t.diagnostic(FILE_LINK_SKIP);
+    }
     store.create("scope_alias", "bad", { status: "active", alias_kind: "path", alias: project, alias_digest: "sha256:incorrect", scope: { kind: "project", id: "project:a" } });
     assert.throws(() => store.withProjectRootWriteFence(project, () => undefined), /identity cannot be verified/u);
   } finally { store.close(); rmSync(root, { recursive: true, force: true }); }
 });
 
-test("root fencing bounds aliases and rejects ambiguous or unavailable identities", async () => {
+test("root fencing bounds aliases and rejects ambiguous or unavailable identities", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "craft-root-fence-bounds-"));
   const project = join(root, "project"); mkdirSync(project);
   const store = await new CraftStore(craftPaths(join(root, "data"))).open();
@@ -257,15 +264,22 @@ test("root fencing bounds aliases and rejects ambiguous or unavailable identitie
     store.create("scope_alias", "owner-a", { status: "active", alias_kind: "path", alias: project, scope: { kind: "project", id: "project:a" } });
     store.create("scope_alias", "owner-b", { status: "active", alias_kind: "path", alias: project, scope: { kind: "project", id: "project:b" } });
     assert.throws(() => store.withProjectRootWriteFence(project, () => undefined), /bound to multiple scopes/u);
-    const blockedParent = join(root, "blocked-parent"), disappearing = join(blockedParent, "disappearing"); mkdirSync(disappearing, { recursive: true });
-    const disappearingCanonical = realpathSync(disappearing);
-    store.create("scope_alias", "disappearing-owner", { status: "active", alias_kind: "path", alias: disappearingCanonical,
-      scope: { kind: "project", id: "project:disappearing" } });
-    store.list = ((...args: Parameters<typeof store.list>) => {
-      if (args[0] === "scope_alias") chmodSync(blockedParent, 0);
-      return originalList(...args);
-    }) as typeof store.list;
-    assert.throws(() => store.withProjectRootWriteFence(disappearing, () => undefined), /identity cannot be verified/u);
+    const blockedParent = join(root, "blocked-parent"); mkdirSync(blockedParent, { recursive: true });
+    if (process.platform === "win32") {
+      // chmod 0 does not make a directory unreadable on Windows, so the identity
+      // check this case exercises cannot be provoked here.
+      t.diagnostic("chmod cannot make a directory unreadable on Windows");
+    } else {
+      const disappearing = join(blockedParent, "disappearing"); mkdirSync(disappearing, { recursive: true });
+      const disappearingCanonical = realpathSync(disappearing);
+      store.create("scope_alias", "disappearing-owner", { status: "active", alias_kind: "path", alias: disappearingCanonical,
+        scope: { kind: "project", id: "project:disappearing" } });
+      store.list = ((...args: Parameters<typeof store.list>) => {
+        if (args[0] === "scope_alias") chmodSync(blockedParent, 0);
+        return originalList(...args);
+      }) as typeof store.list;
+      assert.throws(() => store.withProjectRootWriteFence(disappearing, () => undefined), /identity cannot be verified/u);
+    }
   } finally { store.list = originalList; chmodSync(join(root, "blocked-parent"), 0o700); store.close(); rmSync(root, { recursive: true, force: true }); }
 });
 

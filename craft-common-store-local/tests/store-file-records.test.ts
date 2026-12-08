@@ -6,6 +6,7 @@ import test from "node:test";
 import { RecordFileStore } from "../src/record-files.ts";
 import { CraftStore, type JsonObject } from "../src/store.ts";
 import { craftPaths, sessionStorageScopeId } from "../src/paths.ts";
+import { FILE_LINK_SKIP, FILE_LINKS, linkDirectory } from "./helpers/links.ts";
 
 test("file-backed Knowledge revisions retain their public behavior and keep full payloads outside SQLite", async () => {
   const root = mkdtempSync(join(tmpdir(), "craft-file-records-"));
@@ -154,7 +155,7 @@ test("file mode keeps historical inline records readable and makes migration rep
   } finally { store.close(); rmSync(root, { recursive: true, force: true }); }
 });
 
-test("record files reject foreign paths, unsafe directories and changed or forged identities", async () => {
+test("record files reject foreign paths, unsafe directories and changed or forged identities", async (t) => {
   const { createHash } = await import("node:crypto");
   const { mkdirSync, symlinkSync, unlinkSync, statSync } = await import("node:fs");
   const { dirname } = await import("node:path");
@@ -174,7 +175,8 @@ test("record files reject foreign paths, unsafe directories and changed or forge
     assert.equal(files.write("workbench_message_queue", "queue", 1, input, "time", "time").state, "queued");
     assert.equal(files.write("workbench_agent_session_link", "link", 1, input, "time", "time").workspace, "/fixture");
     assert.deepEqual(files.payload("fixture", "inline", 1, input), input);
-    assert.equal(statSync(join(root, (projection._record_file as { path: string }).path)).mode & 0o777, 0o600);
+    if (process.platform === "win32") t.diagnostic("Windows does not enforce POSIX file modes");
+    else assert.equal(statSync(join(root, (projection._record_file as { path: string }).path)).mode & 0o777, 0o600);
     for (const invalid of [null, [], "path"]) assert.throws(() => files.payload("fixture", "record", 1, { _record_file: invalid }), /Invalid record file reference/u);
     const ref = projection._record_file as { path: string; digest: string; bytes: number };
     for (const changes of [{ path: 1 }, { path: join(root, ref.path) }, { path: "../outside.json" }, { path: "knowledge/records/invalid" }, { digest: null }, { digest: "no" }, { bytes: -1 }, { bytes: 0.5 }, { offset: 0 }]) {
@@ -191,16 +193,20 @@ test("record files reject foreign paths, unsafe directories and changed or forge
     assert.throws(() => files.write("fixture", "record", 1, input, "2026-01-01", "2026-01-01"), /size mismatch/u);
     writeFileSync(path, original);
     unlinkSync(path);
-    symlinkSync(join(root, "missing"), path);
-    assert.throws(() => files.payload("fixture", "record", 1, projection));
-    unlinkSync(path);
+    if (FILE_LINKS) {
+      symlinkSync(join(root, "missing"), path);
+      assert.throws(() => files.payload("fixture", "record", 1, projection));
+      unlinkSync(path);
+    } else {
+      t.diagnostic(FILE_LINK_SKIP);
+    }
     mkdirSync(path);
     assert.throws(() => files.payload("fixture", "record", 1, projection), /size mismatch/u);
     rmSync(path, { recursive: true });
     const branch = dirname(path);
     rmSync(branch, { recursive: true });
     mkdirSync(join(root, "foreign"));
-    symlinkSync(join(root, "foreign"), branch);
+    linkDirectory(join(root, "foreign"), branch);
     assert.throws(() => files.write("fixture", "record", 2, input, "2026-01-01", "2026-01-01"), /directory must be regular/u);
     unlinkSync(branch);
     assert.throws(() => files.payload("fixture", "record", 1, projection), /directory must be regular/u);

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { execFileSync } from "node:child_process";
+import { FILE_LINK_SKIP, FILE_LINKS } from "./helpers/links.ts";
 import {
   atomicPrivateJson, canonicalCandidatePath, craftPaths, dataRoot, ensureLayout, ensureProjectStorageDirectory,
   ensureSessionStorageDirectory, ensureSessionStorageDirectoryForScopeId, existingProjectStorageDirectory, isLegacySafeSessionId,
@@ -83,7 +84,8 @@ test("existing project ignore rules are preserved and all project data is ignore
   execFileSync("git", ["-C", project, "check-ignore", "-q", ".craft_data/knowledge/asset.json"]);
 });
 
-test("project ignore rejects a symlink without changing its target", () => {
+test("project ignore rejects a symlink without changing its target", (t) => {
+  if (!FILE_LINKS) { t.skip(FILE_LINK_SKIP); return; }
   const root = temporary(), project = join(root, "project"), data = join(project, ".craft_data"), target = join(root, "user-ignore");
   mkdirSync(project); mkdirSync(data); writeFileSync(target, "original");
   symlinkSync(target, join(data, ".gitignore"));
@@ -104,6 +106,13 @@ test("project ignore handles incomplete mappings and preserves existing empty or
   assert.equal(readFileSync(ignore, "utf8"), "# retained\n*\n");
 });
 
+/**
+ * A +1 mutation is invisible when an NTFS inode exceeds 2^53: the number is
+ * already rounded, so adding one produces the same double. Swap to a value the
+ * original cannot have instead.
+ */
+const differentIno = (ino: number | bigint): number => Number(ino) === 0 ? 1 : 0;
+
 test("project ignore fails closed on write errors or replaced entries", () => {
   const root = temporary(), project = join(root, "project"), data = join(project, ".craft_data"), ignore = join(data, ".gitignore");
   mkdirSync(project); mkdirSync(data); writeFileSync(ignore, "original");
@@ -118,7 +127,7 @@ test("project ignore fails closed on write errors or replaced entries", () => {
     fs.writeFileSync = originalWrite;
     Object.assign(fs, { lstatSync: ((...args: Parameters<typeof fs.lstatSync>) => {
       const value = originalStat(...args)!;
-      return args[0] === ignore ? Object.assign(value, { ino: Number(value.ino) + 1 }) : value;
+      return args[0] === ignore ? Object.assign(value, { ino: differentIno(value.ino) }) : value;
     }) as typeof fs.lstatSync });
     syncBuiltinESMExports();
     assert.throws(() => ensureProjectStorageDirectory(craftPaths(root), project), /regular file/u);
@@ -191,7 +200,7 @@ test("project storage rejects a root replaced while resolving", t => {
   t.mock.method(fs, "lstatSync", ((path: fs.PathLike, options?: unknown) => {
     const stat = original(path, options as never);
     if (String(path) === project && ++visits === 2 && stat) {
-      const changed = Object.create(stat); Object.defineProperty(changed, "ino", { value: Number(stat.ino) + 1 }); return changed;
+      const changed = Object.create(stat); Object.defineProperty(changed, "ino", { value: differentIno(stat.ino) }); return changed;
     }
     return stat;
   }) as typeof fs.lstatSync);

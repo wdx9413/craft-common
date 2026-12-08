@@ -8,7 +8,8 @@
     "node": ">=23"
   },
   "scripts": {
-    "test:coverage": "pnpm --filter craft-common-ontology run test",
+    "test": "node scripts/run-package-tests.mjs",
+    "test:coverage": "node scripts/run-package-tests.mjs",
     "test:e2e": "node ../.tools/verify-craft-coverage.mjs",
     "test:coverage:inventory": "python3 scripts/coverage-inventory.py"
   },

@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { createHash } from "node:crypto";
 import { CraftStore, SCHEMA_VERSION, withContextLockBudget } from "../src/store.ts";
 import { craftPaths } from "../src/paths.ts";
+import { linkDirectory } from "./helpers/links.ts";
 
 const stores: CraftStore[] = [];
 const directories: string[] = [];
@@ -356,7 +357,7 @@ test("project Trace refuses linked global partition directories", async () => {
   mkdirSync(project); mkdirSync(outside);
   store.create("scope_alias", "alias-symlink", { status: "active", alias_kind: "path", alias: project, scope: { kind: "project", id: "safe" } });
   store.bindProjectTrace("trace-symlink", "safe", project);
-  symlinkSync(outside, join(store.paths.root, "project"));
+  linkDirectory(outside, join(store.paths.root, "project"));
   assert.throws(() => store.create("trace", "trace-symlink", { task_id: "task" }), /Trace directory is unsafe/u);
   assert.equal(existsSync(join(outside, createHash("sha256").update("safe").digest("hex"))), false);
 });
@@ -368,7 +369,7 @@ test("project Trace rejects a linked trace directory without creating files outs
   store.create("scope_alias", "alias-trace-link", { status: "active", alias_kind: "path", alias: project, scope: { kind: "project", id: "link" } });
   store.bindProjectTrace("linked-trace", "link", project);
   const partition = join(store.paths.root, "project", createHash("sha256").update("link").digest("hex"));
-  mkdirSync(partition, { recursive: true }); symlinkSync(outside, join(partition, "trace"));
+  mkdirSync(partition, { recursive: true }); linkDirectory(outside, join(partition, "trace"));
   assert.throws(() => store.create("trace", "linked-trace", { task_id: "task" }), /regular directories/u);
   assert.equal(existsSync(join(outside, "v1")), false);
 });

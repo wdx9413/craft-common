@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  GRAPH_NODE_TYPES,
-  GRAPH_EDGE_KINDS,
+  GRAPH_MAX_ITERATIONS,
   applyOutcome,
   approve,
+  cancelRun,
   normalizeGraph,
   readyNodes,
   resumeRun,
@@ -27,8 +27,6 @@ const action = (id: string, depends_on: string[] = []) => ({
 });
 
 test("normalizeGraph rejects cycles, unknown targets, and unbounded feedback", () => {
-  assert.deepEqual([...GRAPH_NODE_TYPES].includes("loop"), true);
-  assert.deepEqual([...GRAPH_EDGE_KINDS].includes("human_resume"), true);
   assert.throws(() => normalizeGraph({ nodes: [], edges: [] }), /at least one node/u);
   assert.throws(() => normalizeGraph({ nodes: [action("a", ["b"]), action("b", ["a"])], edges: [] }), /dependency cycle/u);
   assert.throws(() => normalizeGraph({ nodes: [action("a")], edges: [{ id: "e", from: "a", to: "missing", kind: "success" }] }), /unknown node/u);
@@ -36,13 +34,76 @@ test("normalizeGraph rejects cycles, unknown targets, and unbounded feedback", (
     nodes: [action("a")],
     edges: [{ id: "e", from: "a", to: "a", kind: "loop", max_attempts: 0 }],
   }), /max_attempts/u);
+  // A feedback edge without a stated budget would let a graph express a loop
+  // without saying how many times it may run.
+  assert.throws(() => normalizeGraph({
+    nodes: [action("a")],
+    edges: [{ id: "e", from: "a", to: "a", kind: "loop" }],
+  }), /explicit max_attempts/u);
   assert.throws(() => normalizeGraph({
     nodes: [{ id: "loop", type: "loop", depends_on: [], side_effect: "read_only", max_iterations: 0 }],
     edges: [],
   }), /max_iterations/u);
 });
 
-test("a graph runs a bounded loop and fails closed when the budget is exhausted", () => {
+test("a cycle through failure edges alone is refused: it has no bound", () => {
+  assert.throws(() => normalizeGraph({
+    nodes: [action("a"), action("b", ["a"])],
+    edges: [
+      { id: "ab", from: "a", to: "b", kind: "failure" },
+      { id: "ba", from: "b", to: "a", kind: "failure" },
+    ],
+  }), /unbounded cycle/u);
+});
+
+test("a cycle that contains a budgeted feedback edge is allowed", () => {
+  const graph = normalizeGraph({
+    nodes: [action("a"), action("b", ["a"])],
+    edges: [
+      { id: "ab", from: "a", to: "b", kind: "failure" },
+      { id: "ba", from: "b", to: "a", kind: "loop", max_attempts: 3 },
+    ],
+  });
+  assert.equal(graph.nodes.length, 2);
+  assert.equal(graph.edges.length, 2);
+});
+
+test("a node that failed without a matching reason never reports itself as completed", () => {
+  const graph: WorkflowGraph = {
+    nodes: [action("a"), action("b", ["a"])],
+    edges: [{ id: "ab", from: "a", to: "b", kind: "loop", max_attempts: 3, on_reason: "test_failed" }],
+  };
+  let state = startRun(graph, "run-reason");
+  state = applyOutcome(graph, state, "a", { status: "failed", reason: "compile_error" });
+  assert.equal(state.status, "failed", "a failure whose reason matches no feedback edge fails the run");
+  assert.notEqual(state.status, "completed");
+  assert.equal(state.terminal?.kind, "failed");
+  assert.equal(state.terminal?.reason, "compile_error");
+});
+
+test("a failure edge fires only for the reason it names, even after a loop left nodes unlocked", () => {
+  const graph: WorkflowGraph = {
+    nodes: [action("build"), { id: "fix", type: "action", depends_on: ["build"], side_effect: "local_write" }],
+    edges: [
+      { id: "to-fix", from: "build", to: "fix", kind: "failure", on_reason: "test_failed" },
+      { id: "again", from: "fix", to: "build", kind: "loop", max_attempts: 2 },
+    ],
+  };
+  let state = startRun(graph, "run-stale-unlocked");
+  state = applyOutcome(graph, state, "build", { status: "failed", reason: "test_failed" });
+  assert.deepEqual(readyNodes(graph, state), ["fix"]);
+  state = applyOutcome(graph, state, "fix", { status: "passed" });
+  assert.ok(readyNodes(graph, state).includes("build"), "the loop re-enters build");
+  assert.ok(state.unlocked.length > 0, "the loop left nodes unlocked");
+  // compile_error matches no failure edge. The unlocked set from the earlier
+  // loop must not be mistaken for a recovery path this outcome took.
+  state = applyOutcome(graph, state, "build", { status: "failed", reason: "compile_error" });
+  assert.equal(state.status, "failed");
+  assert.equal(state.terminal?.kind, "failed");
+  assert.equal(state.terminal?.reason, "compile_error");
+});
+
+test("a graph runs a bounded loop and ends with a reason when the budget is exhausted", () => {
   const graph: WorkflowGraph = {
     nodes: [
       action("build"),
@@ -59,13 +120,35 @@ test("a graph runs a bounded loop and fails closed when the budget is exhausted"
   assert.equal(state.status, "running");
   state = applyOutcome(graph, state, "fix", { status: "passed" });
   assert.ok(readyNodes(graph, state).includes("build"), "build is re-entered after fix");
-  state = applyOutcome(graph, state, "build", { status: "failed", reason: "test_failed" });
   assert.equal(state.attempts["again"], 1);
+  state = applyOutcome(graph, state, "build", { status: "failed", reason: "test_failed" });
   state = applyOutcome(graph, state, "fix", { status: "passed" });
   assert.equal(state.attempts["again"], 2);
   state = applyOutcome(graph, state, "build", { status: "failed", reason: "test_failed" });
   state = applyOutcome(graph, state, "fix", { status: "passed" });
   assert.equal(state.status, "failed", "a third loop traversal must exhaust the budget");
+  assert.equal(state.terminal?.kind, "exhausted");
+  assert.equal(state.terminal?.reason, "feedback_exhausted");
+});
+
+test("a node's own execution budget caps its edge budget", () => {
+  const graph: WorkflowGraph = {
+    nodes: [
+      { id: "build", type: "action", depends_on: [], side_effect: "local_write", max_iterations: 1 },
+      { id: "fix", type: "action", depends_on: ["build"], side_effect: "local_write" },
+    ],
+    edges: [
+      { id: "next", from: "build", to: "fix", kind: "failure" },
+      { id: "again", from: "fix", to: "build", kind: "loop", max_attempts: 10 },
+    ],
+  };
+  let state = startRun(graph, "run-node-budget");
+  state = applyOutcome(graph, state, "build", { status: "failed", reason: "test_failed" });
+  state = applyOutcome(graph, state, "fix", { status: "passed" });
+  state = applyOutcome(graph, state, "build", { status: "failed", reason: "test_failed" });
+  state = applyOutcome(graph, state, "fix", { status: "passed" });
+  // The node allows one execution; the edge allows ten traversals. The lower wins.
+  assert.equal(state.terminal?.kind, "exhausted");
 });
 
 test("a human gate parks the run without consuming a loop budget", () => {
@@ -83,16 +166,66 @@ test("a human gate parks the run without consuming a loop budget", () => {
   assert.deepEqual(readyNodes(graph, state), ["review"]);
 });
 
-test("checkpoint resume rejects a graph that changed", () => {
+test("an effect that reaches outside the process waits for a human", () => {
+  const graph: WorkflowGraph = {
+    nodes: [{ id: "deploy", type: "action", depends_on: [], side_effect: "external_write" }],
+    edges: [],
+  };
+  const state = startRun(graph, "run-effect");
+  assert.deepEqual(readyNodes(graph, state), [], "an external effect may not run before it is approved");
+});
+
+test("condition edges are exclusive and route on what the caller observed", () => {
+  // A lone condition edge has no counterpart, so nothing says which branch was
+  // taken.
+  assert.throws(() => normalizeGraph({
+    nodes: [action("a"), action("b")],
+    edges: [{ id: "ab", from: "a", to: "b", kind: "condition", predicate_ref: "green" }],
+  }), /single condition edge/u);
+  // Two condition edges with the same predicate could both be true.
+  assert.throws(() => normalizeGraph({
+    nodes: [action("a"), action("b"), action("c")],
+    edges: [
+      { id: "ab", from: "a", to: "b", kind: "condition", predicate_ref: "green" },
+      { id: "ac", from: "a", to: "c", kind: "condition", predicate_ref: "green" },
+    ],
+  }), /same predicate/u);
+
+  const graph: WorkflowGraph = {
+    nodes: [action("a"), action("b"), action("c")],
+    edges: [
+      { id: "ab", from: "a", to: "b", kind: "condition", predicate_ref: "green" },
+      { id: "ac", from: "a", to: "c", kind: "condition", predicate_ref: "red" },
+    ],
+  };
+  let state = startRun(graph, "run-condition");
+  assert.throws(() => applyOutcome(graph, state, "a", { status: "passed" }), /predicate_results/u);
+  state = applyOutcome(graph, state, "a", { status: "passed", predicate_results: { green: true, red: false } });
+  assert.deepEqual(readyNodes(graph, state), ["b"]);
+  assert.equal(state.statuses["c"], "skipped", "the branch not taken is skipped, not left ready");
+});
+
+test("the graph digest ignores the order the nodes were written in", () => {
+  const one = normalizeGraph({ nodes: [action("a"), action("b")], edges: [] });
+  const two = normalizeGraph({ nodes: [action("b"), action("a")], edges: [] });
+  assert.equal(startRun(one, "run-1").graph_digest, startRun(two, "run-2").graph_digest);
+});
+
+test("checkpoint resume rejects a graph that changed, and a cancelled run stays cancelled", () => {
   const graph: WorkflowGraph = { nodes: [action("a")], edges: [] };
   const state = startRun(graph, "run-checkpoint");
   assert.equal(resumeRun(graph, state).status, "running");
   assert.throws(() => resumeRun({ nodes: [action("a"), action("b")], edges: [] }, state), /graph digest/u);
+  const cancelled = cancelRun(graph, state, "user_stopped");
+  assert.equal(cancelled.status, "cancelled");
+  assert.equal(cancelled.terminal?.kind, "cancelled");
+  assert.equal(resumeRun(graph, cancelled).status, "cancelled");
 });
 
-test("an unapproved side effect never becomes runnable", () => {
-  const graph: WorkflowGraph = { nodes: [action("a")], edges: [] };
-  const state = startRun(graph, "run-effects");
-  assert.deepEqual(readyNodes(graph, state), ["a"]);
-  assert.equal(state.status, "running");
+test("the iteration budget has a stated ceiling", () => {
+  assert.equal(GRAPH_MAX_ITERATIONS, 50);
+  assert.throws(() => normalizeGraph({
+    nodes: [action("a")],
+    edges: [{ id: "e", from: "a", to: "a", kind: "loop", max_attempts: GRAPH_MAX_ITERATIONS + 1 }],
+  }), /max_attempts/u);
 });

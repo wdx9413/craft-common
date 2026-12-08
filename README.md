@@ -34,6 +34,19 @@ node node_modules/.pnpm/typescript@6.0.3/node_modules/typescript/bin/tsc --noEmi
 node node_modules/.pnpm/typescript@6.0.3/node_modules/typescript/bin/tsc --noEmit -p craft-common-ontology/tsconfig.json
 ```
 
+### 单元测试
+
+```text
+node scripts/run-package-tests.mjs         # 根：依次跑四个包各自的 test 脚本
+node --experimental-strip-types --test "tests/**/*.test.ts"   # 单包，在该包目录下
+```
+
+`pnpm test` / `pnpm run test:coverage` 等价于第一条命令（`test:coverage` 之所以是同一个入口，是因为覆盖率阈值写在 `craft-common-ontology` 自己的 `test` 脚本里，聚合器原样执行它）。
+
+`scripts/run-package-tests.mjs` 从 `pnpm-workspace.yaml` 读包列表，逐包执行该包自己的 `test` 脚本并汇总结果。包没有 `test` 脚本、退出非 0、或报告 0 个测试都算失败——测试文件没有入口执行时正是这种表现。glob 一律写成加引号的 `"tests/**/*.test.ts"`，由 Node 自己展开（Windows 的 `cmd.exe` 不展开 `**`）。
+
+门禁细节与实测数字记录在 `craft` 仓库的 `docs/standards/quality-tooling.md`「craft-common 单元测试门禁」一节。
+
 ### 覆盖率清单门禁
 
 ```text
