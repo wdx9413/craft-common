@@ -1,6 +1,6 @@
 {
   "name": "craft-common-log",
-  "version": "0.25.0",
+  "version": "0.27.0",
   "description": "Content-free telemetry, evaluation and OTLP observability SDK",
   "type": "module",
   "main": "./dist/index.js",
