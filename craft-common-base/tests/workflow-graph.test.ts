@@ -173,6 +173,16 @@ test("an effect that reaches outside the process waits for a human", () => {
   };
   const state = startRun(graph, "run-effect");
   assert.deepEqual(readyNodes(graph, state), [], "an external effect may not run before it is approved");
+  assert.equal(state.status, "waiting");
+  assert.deepEqual(state.approvals, ["deploy"]);
+  // A pending status is not permission: the outcome must fail closed too.
+  assert.throws(() => applyOutcome(graph, state, "deploy", { status: "passed" }), /not ready/u);
+  const granted = approve(graph, state, "deploy");
+  assert.deepEqual(readyNodes(graph, granted), ["deploy"]);
+  assert.deepEqual(granted.approvals, []);
+  const executed = applyOutcome(graph, granted, "deploy", { status: "passed" });
+  assert.equal(executed.status, "completed");
+  assert.deepEqual(executed.granted, [], "the grant is consumed by its one execution");
 });
 
 test("condition edges are exclusive and route on what the caller observed", () => {

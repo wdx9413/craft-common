@@ -129,6 +129,8 @@ export interface GraphRunState extends Record<string, unknown> {
   readonly results: Readonly<Record<string, NodeOutcome>>;
   /** Nodes a human must approve before they may run. */
   readonly approvals: readonly string[];
+  /** Nodes whose external effect a human has approved. Consumed after execution. */
+  readonly granted: readonly string[];
   /** How many times each node has executed. */
   readonly executions: Readonly<Record<string, number>>;
   /** Nodes unlocked by a feedback edge: their dependencies were reset by a retry. */
@@ -316,6 +318,12 @@ export function startRun(graph: WorkflowGraph, runId: string): GraphRunState {
   const normalized = normalizeGraph(graph);
   const statuses: Record<string, GraphNodeStatus> = {};
   for (const node of normalized.nodes) statuses[node.id] = "pending";
+  // An externally visible effect starts with a human approval pending. It is
+  // not runnable until someone grants it; the grant is then consumed by the
+  // one execution it authorizes.
+  const approvals = normalized.nodes
+    .filter((node) => ["external_write", "destructive"].includes(node.side_effect))
+    .map((node) => node.id);
   return {
     run_id: text(runId, "run_id"),
     graph_digest: graphDigest(normalized),
@@ -323,9 +331,10 @@ export function startRun(graph: WorkflowGraph, runId: string): GraphRunState {
     attempts: {},
     executions: {},
     results: {},
-    approvals: [],
+    approvals,
+    granted: [],
     unlocked: [],
-    status: "running",
+    status: approvals.length > 0 ? "waiting" : "running",
   };
 }
 
@@ -337,9 +346,10 @@ export function readyNodes(graph: WorkflowGraph, state: GraphRunState): readonly
     .filter((node) => state.statuses[node.id] === "pending")
     .filter((node) => state.unlocked.includes(node.id) || node.depends_on.every(passed))
     .filter((node) => !state.approvals.includes(node.id))
-    // An effect that reaches outside the process waits for a human: a graph
-    // that can post, publish or delete without one is not a bounded workflow.
-    .filter((node) => !["external_write", "destructive"].includes(node.side_effect) || state.approvals.includes(node.id))
+    // An effect that reaches outside the process needs a human's grant, which
+    // is a separate field: `approvals` means "waiting", so using one list for
+    // both meanings either parks the node forever or approves it implicitly.
+    .filter((node) => !["external_write", "destructive"].includes(node.side_effect) || state.granted.includes(node.id))
     .map((node) => node.id);
 }
 
@@ -349,9 +359,13 @@ export function approve(graph: WorkflowGraph, state: GraphRunState, nodeId: stri
   if (!normalized.nodes.some((node) => node.id === nodeId)) throw new Error(`unknown node: ${nodeId}`);
   if (!state.approvals.includes(nodeId)) throw new Error(`node ${nodeId} is not awaiting approval`);
   const approvals = state.approvals.filter((item) => item !== nodeId);
+  const approved = normalized.nodes.find((item) => item.id === nodeId)!;
+  const granted = approved.side_effect === "external_write" || approved.side_effect === "destructive"
+    ? [...new Set([...state.granted, nodeId])]
+    : state.granted;
   const statuses = { ...state.statuses, [nodeId]: "pending" as GraphNodeStatus };
   const waiting = normalized.nodes.some((node) => statuses[node.id] === "waiting");
-  return { ...state, statuses, approvals, status: waiting ? "waiting" : "running" };
+  return { ...state, statuses, approvals, granted, status: waiting ? "waiting" : "running" };
 }
 
 /**
@@ -374,11 +388,20 @@ export function applyOutcome(
   if (state.statuses[nodeId] !== "pending" && state.statuses[nodeId] !== "running") {
     throw new Error(`node ${nodeId} is ${state.statuses[nodeId]}, not active`);
   }
+  // A pending status is not permission. The runnable set is the same one a
+  // caller was shown by `readyNodes`: it carries the human gate, the
+  // dependency check and the external-effect approval. Without this check a
+  // caller could advance a deploy node that no one had approved.
+  if (!readyNodes(graph, state).includes(nodeId)) {
+    throw new Error(`node ${nodeId} is not ready to run`);
+  }
 
   const statuses = { ...state.statuses };
   const results = { ...state.results };
   const attempts = { ...state.attempts };
   const approvals = [...state.approvals];
+  // The grant is for one execution of this effect, not for the whole run.
+  let granted = state.granted;
   const unlocked = new Set(state.unlocked);
   const executions = { ...state.executions };
   executions[nodeId] = (executions[nodeId] ?? 0) + 1;
@@ -392,6 +415,7 @@ export function applyOutcome(
       results,
       attempts,
       approvals,
+      granted,
       unlocked: [...unlocked],
       executions,
       status: "failed",
@@ -421,6 +445,7 @@ export function applyOutcome(
         results,
         attempts,
         approvals,
+        granted,
         unlocked: [...unlocked],
         status: "failed",
         terminal: { kind: "exhausted", reason: "feedback_exhausted" },
@@ -434,7 +459,7 @@ export function applyOutcome(
       statuses[nodeId] = "pending";
       unlocked.add(nodeId);
     }
-    return { ...state, statuses, results, attempts, approvals, executions, unlocked: [...unlocked], status: "running" };
+    return { ...state, statuses, results, attempts, approvals, granted, executions, unlocked: [...unlocked], status: "running" };
   };
 
   // A failed node may be retried directly by a retry edge, or handed to a
@@ -514,6 +539,7 @@ export function applyOutcome(
     results,
     attempts,
     approvals,
+    granted: granted.filter((item) => item !== nodeId),
     executions,
     unlocked: [...unlocked],
     status: statusValue,
