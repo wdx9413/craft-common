@@ -78,6 +78,10 @@
     "./product-descriptor": {
       "types": "./dist/product-descriptor.d.ts",
       "default": "./dist/product-descriptor.js"
+    },
+    "./workflow-graph": {
+      "types": "./dist/workflow-graph.d.ts",
+      "default": "./dist/workflow-graph.js"
     }
   },
   "files": [
