@@ -144,3 +144,17 @@ export function scopeFromKey(value: string): ScopeRef {
   // them must not fail simply because an Envelope was introduced later.
   return { kind, id: rest.join(":") };
 }
+
+/**
+ * The spellings that address the same project.
+ *
+ * A project is written as `project:<id>` in canonical scope keys, but alias
+ * records created from a bare id keep the bare form. The store already treats
+ * both as one project when it resolves roots; a resolver that compared only the
+ * canonical spelling would refuse to find a project that was registered with
+ * the other.
+ */
+export function projectScopeIdForms(id: string): readonly string[] {
+  const bare = id.startsWith("project:") ? id.slice("project:".length) : id;
+  return [`project:${bare}`, bare];
+}

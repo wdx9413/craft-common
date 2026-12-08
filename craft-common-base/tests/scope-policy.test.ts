@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { scopeAccess, scopeAllows, scopeEnvelope, scopeEnvelopeReceipt, scopeFromKey, sourceAllows, type ScopeAccess } from "../src/scope-policy.ts";
+import { projectScopeIdForms, scopeAccess, scopeAllows, scopeEnvelope, scopeEnvelopeReceipt, scopeFromKey, sourceAllows, type ScopeAccess } from "../src/scope-policy.ts";
 
 test("legacy envelopes derive purpose, retention and audience from applicability", () => {
   assert.deepEqual(scopeEnvelope(undefined, { kind: "task", id: "t" }), {
@@ -105,6 +105,9 @@ test("receipts and legacy keys preserve the policy summary", () => {
   assert.deepEqual(scopeFromKey("legacy:old"), { kind: "legacy", id: "old" });
   assert.throws(() => scopeFromKey("project:"), /kind:id/u);
   assert.throws(() => scopeFromKey(":x"), /kind:id/u);
+  // Both spellings address one project; alias records may keep the bare form.
+  assert.deepEqual(projectScopeIdForms("p"), ["project:p", "p"]);
+  assert.deepEqual(projectScopeIdForms("project:p"), ["project:p", "p"]);
 });
 
 test("ScopeAccess consumer objects stay usable", () => {
