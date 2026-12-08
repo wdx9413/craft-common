@@ -131,6 +131,34 @@ test("a graph runs a bounded loop and ends with a reason when the budget is exha
   assert.equal(state.terminal?.reason, "feedback_exhausted");
 });
 
+test("an explicit completion converges a condition-gated loop instead of re-entering it", () => {
+  const graph: WorkflowGraph = {
+    nodes: [action("body"), action("finish", ["body"]), action("discard", ["body"])],
+    edges: [
+      { id: "continue", from: "body", to: "body", kind: "loop", max_attempts: 3, predicate_ref: "again" },
+      { id: "complete", from: "body", to: "finish", kind: "condition", predicate_ref: "completion" },
+      { id: "not-complete", from: "body", to: "discard", kind: "condition", predicate_ref: "incomplete" },
+    ],
+  };
+  let state = startRun(graph, "run-early-done");
+  assert.throws(
+    () => applyOutcome(graph, state, "body", { status: "passed", reason: "continue", predicate_results: { completion: false, incomplete: false } }),
+    /needs predicate_results for again/u,
+  );
+  state = applyOutcome(graph, state, "body", { status: "passed", reason: "continue", predicate_results: { again: true, completion: false, incomplete: false } });
+  assert.ok(readyNodes(graph, state).includes("body"));
+  assert.equal(state.attempts["continue"], 1);
+  // An explicit completion declines the loop edge (again:false). The loop
+  // predicate falls through to the success branch so the graph can converge.
+  state = applyOutcome(graph, state, "body", { status: "passed", reason: "done", predicate_results: { again: false, completion: true, incomplete: false } });
+  assert.deepEqual(readyNodes(graph, state), ["finish"]);
+  assert.equal(state.attempts["continue"], 1);
+  state = applyOutcome(graph, state, "finish", { status: "passed" });
+  assert.equal(state.status, "completed");
+  assert.equal(state.terminal?.kind, "completed");
+  assert.throws(() => applyOutcome(graph, state, "body", { status: "passed" }), /cannot be advanced|not active/u);
+});
+
 test("a node's own execution budget caps its edge budget", () => {
   const graph: WorkflowGraph = {
     nodes: [
@@ -146,9 +174,10 @@ test("a node's own execution budget caps its edge budget", () => {
   state = applyOutcome(graph, state, "build", { status: "failed", reason: "test_failed" });
   state = applyOutcome(graph, state, "fix", { status: "passed" });
   state = applyOutcome(graph, state, "build", { status: "failed", reason: "test_failed" });
-  state = applyOutcome(graph, state, "fix", { status: "passed" });
-  // The node allows one execution; the edge allows ten traversals. The lower wins.
+  // The node allows one execution; the edge allows ten traversals. The lower
+  // wins, and the exhausted run refuses a further advance.
   assert.equal(state.terminal?.kind, "exhausted");
+  assert.throws(() => applyOutcome(graph, state, "fix", { status: "passed" }), /cannot be advanced/u);
 });
 
 test("a human gate parks the run without consuming a loop budget", () => {
@@ -213,6 +242,26 @@ test("condition edges are exclusive and route on what the caller observed", () =
   state = applyOutcome(graph, state, "a", { status: "passed", predicate_results: { green: true, red: false } });
   assert.deepEqual(readyNodes(graph, state), ["b"]);
   assert.equal(state.statuses["c"], "skipped", "the branch not taken is skipped, not left ready");
+
+  // A false branch must not overwrite an already-passed sibling, or a shared
+  // target that another condition selected.
+  const reused = startRun(graph, "run-condition-reuse");
+  let next = applyOutcome(graph, reused, "b", { status: "passed" });
+  next = applyOutcome(graph, next, "a", { status: "passed", predicate_results: { green: false, red: true } });
+  assert.equal(next.statuses["b"], "passed");
+  assert.deepEqual(readyNodes(graph, next), ["c"]);
+
+  const shared: WorkflowGraph = {
+    nodes: [action("a"), action("b")],
+    edges: [
+      { id: "yes", from: "a", to: "b", kind: "condition", predicate_ref: "green" },
+      { id: "no", from: "a", to: "b", kind: "condition", predicate_ref: "red" },
+    ],
+  };
+  let sharedState = startRun(shared, "run-condition-shared");
+  sharedState = applyOutcome(shared, sharedState, "a", { status: "passed", predicate_results: { green: true, red: false } });
+  assert.deepEqual(readyNodes(shared, sharedState), ["b"]);
+  assert.equal(sharedState.statuses["b"], "pending");
 });
 
 test("the graph digest ignores the order the nodes were written in", () => {
@@ -230,6 +279,9 @@ test("checkpoint resume rejects a graph that changed, and a cancelled run stays 
   assert.equal(cancelled.status, "cancelled");
   assert.equal(cancelled.terminal?.kind, "cancelled");
   assert.equal(resumeRun(graph, cancelled).status, "cancelled");
+  assert.equal(cancelRun(graph, cancelled, "second_stop"), cancelled, "a terminal run is immutable, including to stop");
+  const completed = applyOutcome(graph, startRun(graph, "run-completed"), "a", { status: "passed" });
+  assert.equal(cancelRun(graph, completed, "late_stop"), completed, "cancel cannot rewrite a completed run");
 });
 
 test("the iteration budget has a stated ceiling", () => {

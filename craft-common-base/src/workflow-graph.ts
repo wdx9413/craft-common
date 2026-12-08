@@ -358,6 +358,9 @@ export function approve(graph: WorkflowGraph, state: GraphRunState, nodeId: stri
   const normalized = normalizeGraph(graph);
   if (!normalized.nodes.some((node) => node.id === nodeId)) throw new Error(`unknown node: ${nodeId}`);
   if (!state.approvals.includes(nodeId)) throw new Error(`node ${nodeId} is not awaiting approval`);
+  if (state.terminal !== undefined || state.status === "cancelled" || state.status === "completed" || state.status === "failed") {
+    throw new Error(`run ${state.run_id} is ${state.terminal?.kind ?? state.status} and cannot be approved`);
+  }
   const approvals = state.approvals.filter((item) => item !== nodeId);
   const approved = normalized.nodes.find((item) => item.id === nodeId)!;
   const granted = approved.side_effect === "external_write" || approved.side_effect === "destructive"
@@ -394,6 +397,13 @@ export function applyOutcome(
   // caller could advance a deploy node that no one had approved.
   if (!readyNodes(graph, state).includes(nodeId)) {
     throw new Error(`node ${nodeId} is not ready to run`);
+  }
+  // A terminal run is immutable. Without this, `advance` could turn a
+  // cancelled/exhausted run back into "running" while leaving its terminal
+  // reason in place — a state that contradicts itself and lets a worker skip
+  // its completion gate.
+  if (state.terminal !== undefined || state.status === "cancelled" || state.status === "completed" || state.status === "failed") {
+    throw new Error(`run ${state.run_id} is ${state.terminal?.kind ?? state.status} and cannot be advanced`);
   }
 
   const statuses = { ...state.statuses };
@@ -477,9 +487,21 @@ export function applyOutcome(
   }
 
   // A successful node with a loop edge re-enters the loop target once, bounded
-  // by the edge and node budgets. This is how sc-loop revisits "build" after "fix".
+  // by the edge and node budgets. This is how sc-loop revisits "build" after
+  // "fix". When a loop edge declares a predicate, the caller's observation
+  // decides whether the loop continues; a false predicate lets the success
+  // edges below run (so an explicit completion can converge the graph).
   if (outcome.status === "passed") {
-    const loop = feedbackEdges.find((candidate) => candidate.kind === "loop" && matches(candidate));
+    const predicateAllows = (edge: GraphEdge): boolean => {
+      if (edge.predicate_ref === undefined) return true;
+      const observed = outcome.predicate_results?.[edge.predicate_ref];
+      if (observed === undefined) throw new Error(`edge ${edge.id} needs predicate_results for ${edge.predicate_ref}`);
+      return observed;
+    };
+    const loop = feedbackEdges.find((candidate) => candidate.kind === "loop" && matches(candidate) && predicateAllows(candidate));
+    // A non-matching loop edge is not a reason to stall: the success edges
+    // below may still carry an explicit completion branch out of this node.
+    // (Returning only when a loop actually fires is what makes `done` work.)
     if (loop) return traverseFeedback(loop);
     unlocked.delete(nodeId);
     // A recovery stage reached through a failure edge is no longer needed.
@@ -497,13 +519,14 @@ export function applyOutcome(
         if (observed === undefined) {
           throw new Error(`condition edge ${edge.id} needs predicate_results for ${edge.predicate_ref}`);
         }
-        if (observed) {
-          statuses[edge.to] = "pending";
-          // The other conditions out of this node are the branches not taken.
-          for (const sibling of outgoing.filter((item) => item.kind === "condition" && item.id !== edge.id)) {
-            statuses[sibling.to] = "skipped";
-          }
+        // A false condition did not select its target. Mark that target only
+        // while it is still pending: a node that already passed (or a shared
+        // target picked by another edge) must not be overwritten or re-run.
+        if (!observed) {
+          if (statuses[edge.to] === "pending") statuses[edge.to] = "skipped";
+          continue;
         }
+        if (statuses[edge.to] === "skipped") statuses[edge.to] = "pending";
       } else {
         statuses[edge.to] = "pending";
       }
@@ -547,10 +570,13 @@ export function applyOutcome(
   };
 }
 
-/** Cancel a run. A cancelled run never resumes as running. */
+/** Cancel a run. A terminal run is immutable; a cancelled run never resumes. */
 export function cancelRun(graph: WorkflowGraph, state: GraphRunState, reason = "cancelled"): GraphRunState {
   const normalized = normalizeGraph(graph);
   if (!normalized.nodes.length) throw new Error("Workflow graph requires at least one node");
+  if (state.terminal !== undefined || state.status === "cancelled" || state.status === "completed" || state.status === "failed") {
+    return state;
+  }
   return { ...state, status: "cancelled", terminal: { kind: "cancelled", reason } };
 }
 
