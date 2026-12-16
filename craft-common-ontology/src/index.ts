@@ -6,3 +6,5 @@ export { EVOLUTION_VALUE_ACTIONS, evaluateEvolutionValue } from "./value-gate.ts
 export type { EvolutionValueAction, EvolutionValueDecision, EvolutionValueInput } from "./value-gate.ts";
 export { appendClassificationRevision, createOntologyVersion, ONTOLOGY_CONTRACT_VERSION } from "./evolution.ts";
 export type { ClassificationRevision, ClassificationRevisionDecision, OntologyVersion, SemanticClassification } from "./evolution.ts";
+export { checkWriteRedlines, isStaticCodeFact, isTransientFlake, isUnverifiedSpeculation, validateThreeSectionNote } from "./redlines.ts";
+export type { RedlineCode, RedlineViolation, ThreeSectionNoteInput, WriteRedlineInput, WriteRedlineResult } from "./redlines.ts";

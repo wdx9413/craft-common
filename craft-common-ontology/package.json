@@ -18,6 +18,10 @@
       "types": "./dist/validation.d.ts",
       "default": "./dist/validation.js"
     },
+    "./redlines": {
+      "types": "./dist/redlines.d.ts",
+      "default": "./dist/redlines.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [

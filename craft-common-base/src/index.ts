@@ -11,3 +11,6 @@ export * from "./context-assets.ts";
 export * from "./context-feedback.ts";
 export * from "./product-descriptor.ts";
 export * from "./workflow-graph.ts";
+export * from "./craft-config.ts";
+export * from "./compact-output.ts";
+export * from "./cli-install.ts";
