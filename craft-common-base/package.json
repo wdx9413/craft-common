@@ -1,6 +1,6 @@
 {
   "name": "craft-common-base",
-  "version": "0.27.0",
+  "version": "0.28.0",
   "description": "Capability contracts and shared deterministic primitives",
   "type": "module",
   "main": "./dist/index.js",
@@ -21,6 +21,10 @@
     "./context-assets": {
       "types": "./dist/context-assets.d.ts",
       "default": "./dist/context-assets.js"
+    },
+    "./context-feedback": {
+      "types": "./dist/context-feedback.d.ts",
+      "default": "./dist/context-feedback.js"
     },
     "./digest": {
       "types": "./dist/digest.d.ts",
@@ -92,7 +96,7 @@
     "node": ">=23"
   },
   "dependencies": {
-    "craft-common-store-local": "0.24.0"
+    "craft-common-store-local": "0.28.0"
   },
   "license": "MIT",
   "publishConfig": {

@@ -6,6 +6,7 @@
 |---|---|
 | `craft-common-base` | 契约、校验、digest、scope、检索原语 |
 | `craft-common-log` | 无内容遥测、评测与 OTLP 观测 SDK |
+| `craft-common-settings` | 共享的模型配置 schema 与可替换的设置来源（本地 JSON，未来可远端） |
 | `craft-common-store-local` | 版本化 SQLite / Markdown 本地持久化 |
 | `craft-common-ontology` | Knowledge / Memory / Experience 共用的六个概念分类与写入校验 |
 
@@ -19,6 +20,7 @@ craft-common-base
 craft-common-log
 
 craft-common-ontology     (无内部依赖)
+craft-common-settings → craft-common-base + craft-common-store-local
 ```
 
 `craft-capability` 与 `craft` 内核依赖这些包；本仓库不依赖任何

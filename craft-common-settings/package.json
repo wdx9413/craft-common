@@ -1,0 +1,52 @@
+{
+  "name": "craft-common-settings",
+  "version": "0.28.0",
+  "description": "Shared model configuration and a replaceable settings source for Craft runtimes",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./model-config": {
+      "types": "./dist/model-config.d.ts",
+      "default": "./dist/model-config.js"
+    },
+    "./settings-source": {
+      "types": "./dist/settings-source.d.ts",
+      "default": "./dist/settings-source.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=23"
+  },
+  "dependencies": {
+    "craft-common-base": "0.28.0",
+    "craft-common-store-local": "0.28.0"
+  },
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "devDependencies": {
+    "@types/node": ">=23 <26",
+    "typescript": ">=5.8 <7"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node --experimental-strip-types --test \"tests/**/*.test.ts\""
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wdx9413/craft-common.git"
+  }
+}
