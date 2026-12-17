@@ -123,6 +123,9 @@ export interface ConceptConsistencyIssue {
  * a `term` with two different meanings, and two rules whose statements are
  * exact opposites ("do X" / "never X").
  */
+const AFFIRMATIVE_MODIFIER_RE = /^(?:(?:please|always|must|should|allow)\s+|(?:请|务必|必须|应该|应当|总是|始终|统一|优先|允许)\s*)/u;
+const NEGATIVE_MODIFIER_RE = /^(?:(?:never|do not|don't|avoid|forbid|ban)\b\s*|(?:不要|禁止|严禁|不得|不能|不可以|避免|切勿|勿)\s*)/u;
+
 export function checkConceptConsistency(records: readonly { id: string; concept_kind: unknown; statement: string; subject?: string }[]): ConceptConsistencyIssue[] {
   const issues: ConceptConsistencyIssue[] = [];
   const terms = new Map<string, { id: string; statement: string }[]>();
@@ -140,11 +143,10 @@ export function checkConceptConsistency(records: readonly { id: string; concept_
     }
     if (record.concept_kind === "rule") {
       const key = record.statement.trim().replace(/\s+/gu, " ").toLowerCase();
-      // Strip both leading politeness and leading negation so "Use pnpm" and
-      // "Never use pnpm" share a key and land in the same bucket.
+      // Strip leading affirmative/negative modifiers so opposite rules land in the same bucket.
       const normalized = key
-        .replace(/^(?:please\s+|always\s+|must\s+)/u, "")
-        .replace(/^(?:never\s+|do not\s+|don't\s+|不要\s*|禁止\s*|严禁\s*)/u, "")
+        .replace(AFFIRMATIVE_MODIFIER_RE, "")
+        .replace(NEGATIVE_MODIFIER_RE, "")
         .replace(/[。.!！]$/u, "");
       const bucket = rules.get(normalized) ?? [];
       bucket.push({ id: record.id, statement: record.statement });
@@ -159,8 +161,8 @@ export function checkConceptConsistency(records: readonly { id: string; concept_
   }
   for (const [key, bucket] of rules) {
     if (bucket.length < 2) continue;
-    const affirmative = bucket.filter((item) => !/^(?:(?:never|do not|don't)\b|(?:不要|禁止|严禁|不得|不能|不可以))/u.test(item.statement.trim().replace(/\s+/gu, " ").toLowerCase()));
-    const negative = bucket.filter((item) => /^(?:(?:never|do not|don't)\b|(?:不要|禁止|严禁|不得|不能|不可以))/u.test(item.statement.trim().replace(/\s+/gu, " ").toLowerCase()));
+    const affirmative = bucket.filter((item) => !NEGATIVE_MODIFIER_RE.test(item.statement.trim().replace(/\s+/gu, " ").toLowerCase()));
+    const negative = bucket.filter((item) => NEGATIVE_MODIFIER_RE.test(item.statement.trim().replace(/\s+/gu, " ").toLowerCase()));
     if (affirmative.length && negative.length) {
       issues.push({ kind: "conflicting_rule", detail: `rules both require and forbid "${key}"`, recordIds: bucket.map((item) => item.id) });
     }

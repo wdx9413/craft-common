@@ -89,5 +89,24 @@ test("validateThreeSectionNote and checkWriteRedlines enforce all four redlines"
   const staticOnly = checkWriteRedlines({ text: "表 orders 字段为 id", verified: true });
   assert.equal(staticOnly.violations.some(v => v.code === "static_code_fact"), true);
 
+  // Three-section static tech-stack note must not bypass redline via "做法结论：" prefix or boundary wording
+  const threeSecStatic = checkWriteRedlines({
+    text: "本项目使用 React",
+    verified: true,
+    sections: { conclusion: "本项目使用 React", boundary: "前端报错排查范围", verification: "查看 package.json" },
+  });
+  assert.equal(threeSecStatic.allowed, false);
+  assert.equal(threeSecStatic.violations.some(v => v.code === "static_code_fact"), true);
+  assert.equal(isStaticCodeFact("做法结论：本项目使用 React\n触发边界：前端\n验证方式：查看 package.json"), true);
+
+  // Static summary with non-static conclusion is still caught via input.text
+  const staticSummary = checkWriteRedlines({
+    text: "本项目采用 FastAPI",
+    verified: true,
+    sections: { conclusion: "保持统一服务入口", boundary: "API 层", verification: "smoke test PASS" },
+  });
+  assert.equal(staticSummary.allowed, false);
+  assert.equal(staticSummary.violations.some(v => v.code === "static_code_fact"), true);
+
   assert.throws(() => validateThreeSectionNote({ conclusion: "", boundary: "b", verification: "c" }), /3 non-empty sections/);
 });

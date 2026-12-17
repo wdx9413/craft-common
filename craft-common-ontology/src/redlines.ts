@@ -37,7 +37,7 @@ const STATIC_CODE_PATTERNS: readonly RegExp[] = [
   /(?:表|table)\s*[`'"\w.-]+\s*(?:包含|有|字段为|columns?\s*(?:are|include))/iu,
   /(?:类|class|interface)\s+[A-Za-z_][\w.]*\s*(?:继承|实现|extends|implements)\s+[A-Za-z_][\w.]*/iu,
   /(?:接口|路由|endpoint|route)\s*(?:路径|path)?\s*(?:是|为|is)\s*["'`]?(?:GET|POST|PUT|DELETE|PATCH)?\s*\/[\w/{}.-]+/iu,
-  /^(?:本项目|这个项目|该项目|this project|the project)\s*(?:目前)?(?:使用|采用|基于)\s+(?:Spring|React|Vue|TypeScript|Java|Python|Go|MySQL|Redis|Node\.js|Next\.js|Express|FastAPI)\b/iu,
+  /(?:^|做法结论[：:]\s*)(?:本项目|这个项目|该项目|this project|the project)\s*(?:目前)?(?:使用|采用|基于)\s+(?:Spring|React|Vue|TypeScript|Java|Python|Go|MySQL|Redis|Node\.js|Next\.js|Express|FastAPI)\b/iu,
 ];
 
 /** Behavioral constraint / quirk keywords exempt a statement from the static-tech-stack rejection. */
@@ -116,7 +116,8 @@ export function checkWriteRedlines(input: WriteRedlineInput): WriteRedlineResult
   if (SECRET_PATTERN.test(formattedBody)) {
     violations.push({ code: "secret_detected", message: "note contains credential or secret material" });
   }
-  if (isStaticCodeFact(formattedBody)) {
+  const staticTarget = input.sections ? input.sections.conclusion : formattedBody;
+  if (isStaticCodeFact(staticTarget) || (input.text.trim() && isStaticCodeFact(input.text))) {
     violations.push({ code: "static_code_fact", message: "static code structure or schema belongs in source code, not durable context" });
   }
   if (isTransientFlake(formattedBody)) {

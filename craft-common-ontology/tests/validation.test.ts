@@ -78,4 +78,16 @@ test("consistency diagnostics report only obvious duplicate terms and polarity c
     { kind: "conflicting_rule", detail: 'rules both require and forbid "关闭审计"', recordIds: ["rule-c", "rule-d"] },
   ]);
   assert.deepEqual(checkConceptConsistency([]), []);
+
+  // Extended Chinese & English affirmative/negative modifiers
+  const extendedIssues = checkConceptConsistency([
+    { id: "r1", concept_kind: "rule", statement: "必须使用 pnpm" },
+    { id: "r2", concept_kind: "rule", statement: "避免使用 pnpm" },
+    { id: "r3", concept_kind: "rule", statement: "允许使用 eval" },
+    { id: "r4", concept_kind: "rule", statement: "禁止使用 eval" },
+    { id: "r5", concept_kind: "rule", statement: "Should use strict mode" },
+    { id: "r6", concept_kind: "rule", statement: "Avoid use strict mode" },
+  ]);
+  assert.equal(extendedIssues.length, 3);
+  assert.deepEqual(extendedIssues.map((i) => i.recordIds), [["r1", "r2"], ["r3", "r4"], ["r5", "r6"]]);
 });
