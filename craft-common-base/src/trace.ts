@@ -1,0 +1,217 @@
+/**
+ * Unified lightweight local JSONL trace sink (`craft.trace.v1`) shared by all
+ * Craft CLI plugins (`craft-codebase`, `craft-super-code`, `craft-context`,
+ * `craft-datasec`, `craft-usage`).
+ *
+ * Privacy & reliability contract:
+ *   - Zero network, zero daemon, zero external dependencies.
+ *   - Never records raw source code, raw prompts, or raw secrets — only
+ *     structured counts, enums, latencies, and rule/event labels.
+ *   - Writes daily-rotated JSONL to `~/.craft-traces/events-YYYY-MM-DD.jsonl`,
+ *     automatically falling back to `<repo>/.craft/tmp/trace-YYYY-MM-DD.jsonl`
+ *     when the home directory is read-only/sandboxed. Always fails open.
+ */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+export const CRAFT_TRACE_SCHEMA = "craft.trace.v1";
+export const DEFAULT_TRACE_RETENTION_DAYS = 30;
+
+export type TracePlugin =
+  | "craft-codebase"
+  | "craft-super-code"
+  | "craft-context"
+  | "craft-datasec"
+  | "craft-usage";
+
+export type TraceHost = "claude" | "codex" | "antigravity" | "cli";
+
+export type TraceOutcome =
+  | "ok"
+  | "fail"
+  | "denied"
+  | "asked"
+  | "tripped"
+  | "stale"
+  | "duplicate"
+  | "skipped"
+  | "error";
+
+export type TraceMetricValue = string | number | boolean | readonly string[];
+
+export interface TraceEvent {
+  readonly schema: typeof CRAFT_TRACE_SCHEMA;
+  readonly at: string;
+  readonly plugin: TracePlugin;
+  readonly cmd: string;
+  readonly host: TraceHost;
+  readonly repo: string;
+  readonly duration_ms: number;
+  readonly outcome: TraceOutcome;
+  readonly metrics: Readonly<Record<string, TraceMetricValue>>;
+}
+
+export interface RecordTraceInput {
+  readonly plugin: TracePlugin;
+  readonly cmd: string;
+  readonly outcome: TraceOutcome;
+  readonly durationMs: number;
+  readonly host?: TraceHost;
+  readonly repoRoot?: string;
+  readonly metrics?: Readonly<Record<string, TraceMetricValue>>;
+  readonly now?: Date;
+}
+
+export interface TraceOptions {
+  readonly traceDir?: string;
+  readonly repoRoot?: string;
+  readonly env?: Record<string, string | undefined>;
+  readonly retentionDays?: number;
+}
+
+export interface RecordTraceResult {
+  readonly written: boolean;
+  readonly path: string | null;
+  readonly event: TraceEvent | null;
+}
+
+export function detectTraceHost(env: Record<string, string | undefined> = process.env): TraceHost {
+  const explicit = String(env.CRAFT_TRACE_HOST ?? "").trim().toLowerCase();
+  if (explicit === "claude" || explicit === "codex" || explicit === "antigravity" || explicit === "cli") {
+    return explicit;
+  }
+  if (env.CLAUDE_PLUGIN_ROOT || env.CLAUDECODE) return "claude";
+  if (env.CODEX_SANDBOX || env.CODEX_THREAD_ID) return "codex";
+  if (env.ANTIGRAVITY_DATA_DIR || env.PLUGIN_DATA) return "antigravity";
+  return "cli";
+}
+
+export function resolveTraceDirs(options: TraceOptions = {}): { readonly primaryDir: string; readonly fallbackDir: string | null } {
+  const env = options.env ?? process.env;
+  const rawPrimary = options.traceDir ?? env.CRAFT_TRACE_DIR ?? path.join(os.homedir(), ".craft-traces");
+  const primaryDir = path.resolve(rawPrimary.startsWith("~/") ? path.join(os.homedir(), rawPrimary.slice(2)) : rawPrimary);
+  const fallbackDir = options.repoRoot ? path.join(path.resolve(options.repoRoot), ".craft", "tmp") : null;
+  return { primaryDir, fallbackDir };
+}
+
+function formatDayUtc(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+export function pruneOldTraces(dir: string, retentionDays = DEFAULT_TRACE_RETENTION_DAYS, nowMs = Date.now()): number {
+  const cutoffMs = nowMs - Math.max(1, retentionDays) * 86_400_000;
+  let removed = 0;
+  try {
+    for (const name of fs.readdirSync(dir)) {
+      const m = /^(?:events|trace)-(\d{4}-\d{2}-\d{2})\.jsonl$/u.exec(name);
+      if (!m) continue;
+      const fileMs = Date.parse(`${m[1]}T00:00:00.000Z`);
+      if (fileMs < cutoffMs) {
+        fs.rmSync(path.join(dir, name), { force: true });
+        removed += 1;
+      }
+    }
+  } catch {
+    return removed;
+  }
+  return removed;
+}
+
+function appendJsonl(dir: string, filename: string, line: string, retentionDays: number, nowMs: number): string | null {
+  try {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const target = path.join(dir, filename);
+    const isNewFile = !fs.existsSync(target);
+    fs.appendFileSync(target, `${line}\n`, { encoding: "utf8", mode: 0o600 });
+    if (isNewFile) pruneOldTraces(dir, retentionDays, nowMs);
+    return target;
+  } catch {
+    return null;
+  }
+}
+
+export function recordTrace(input: RecordTraceInput, options: TraceOptions = {}): RecordTraceResult {
+  const env = options.env ?? process.env;
+  if (String(env.CRAFT_TRACE ?? "").trim().toLowerCase() === "off") {
+    return { written: false, path: null, event: null };
+  }
+
+  const now = input.now ?? new Date();
+  const repoRoot = input.repoRoot ?? options.repoRoot;
+  const event: TraceEvent = {
+    schema: CRAFT_TRACE_SCHEMA,
+    at: now.toISOString(),
+    plugin: input.plugin,
+    cmd: input.cmd,
+    host: input.host ?? detectTraceHost(env),
+    repo: repoRoot ? path.basename(path.resolve(repoRoot)) : "(unknown)",
+    duration_ms: Math.max(0, Math.round(input.durationMs)),
+    outcome: input.outcome,
+    metrics: input.metrics ?? {},
+  };
+
+  const day = formatDayUtc(now);
+  const envRetention = Number(env.CRAFT_TRACE_RETENTION_DAYS);
+  const retentionDays = options.retentionDays ?? (Number.isFinite(envRetention) && envRetention > 0 ? envRetention : DEFAULT_TRACE_RETENTION_DAYS);
+  const { primaryDir, fallbackDir } = resolveTraceDirs({ ...options, repoRoot });
+  const line = JSON.stringify(event);
+
+  const primaryWritten = appendJsonl(primaryDir, `events-${day}.jsonl`, line, retentionDays, now.getTime());
+  if (primaryWritten) return { written: true, path: primaryWritten, event };
+
+  if (fallbackDir) {
+    const fallbackWritten = appendJsonl(fallbackDir, `trace-${day}.jsonl`, line, retentionDays, now.getTime());
+    if (fallbackWritten) return { written: true, path: fallbackWritten, event };
+  }
+
+  return { written: false, path: null, event };
+}
+
+export interface ReadTracesOptions extends TraceOptions {
+  readonly days?: number;
+  readonly plugin?: TracePlugin | "all";
+  readonly nowMs?: number;
+}
+
+export function readTraces(options: ReadTracesOptions = {}): TraceEvent[] {
+  const days = Math.max(1, options.days ?? 7);
+  const nowMs = options.nowMs ?? Date.now();
+  const sinceIso = new Date(nowMs - days * 86_400_000).toISOString();
+  const { primaryDir, fallbackDir } = resolveTraceDirs(options);
+  const dirs = fallbackDir && fallbackDir !== primaryDir ? [primaryDir, fallbackDir] : [primaryDir];
+  const events: TraceEvent[] = [];
+
+  for (const dir of dirs) {
+    let files: string[];
+    try {
+      files = fs.readdirSync(dir).filter((name) => /^(?:events|trace)-\d{4}-\d{2}-\d{2}\.jsonl$/u.test(name)).sort();
+    } catch {
+      continue;
+    }
+    for (const file of files) {
+      let raw: string;
+      try {
+        raw = fs.readFileSync(path.join(dir, file), "utf8");
+      } catch {
+        continue;
+      }
+      for (const line of raw.split(/\r?\n/u)) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        try {
+          const parsed = JSON.parse(trimmed) as TraceEvent;
+          if (parsed.schema !== CRAFT_TRACE_SCHEMA) continue;
+          if (parsed.at < sinceIso) continue;
+          if (options.plugin && options.plugin !== "all" && parsed.plugin !== options.plugin) continue;
+          events.push(parsed);
+        } catch {
+          // ignore corrupted line
+        }
+      }
+    }
+  }
+
+  events.sort((a, b) => a.at.localeCompare(b.at));
+  return events;
+}

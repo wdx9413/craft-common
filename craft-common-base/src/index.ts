@@ -14,3 +14,4 @@ export * from "./workflow-graph.ts";
 export * from "./craft-config.ts";
 export * from "./compact-output.ts";
 export * from "./cli-install.ts";
+export * from "./trace.ts";

@@ -98,6 +98,10 @@
     "./cli-install": {
       "types": "./dist/cli-install.d.ts",
       "default": "./dist/cli-install.js"
+    },
+    "./trace": {
+      "types": "./dist/trace.d.ts",
+      "default": "./dist/trace.js"
     }
   },
   "files": [
