@@ -1,0 +1,95 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { taskSignals, recordTrace } from '../src/trace.ts';
+import { collectSignals } from '../src/task-signals.ts';
+
+test('task observations remain optional, workspace-bound and order independent', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'signals-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const traceDir = path.join(root, 'history');
+  const options = { traceDir, env: { SC_TASK_ID: 'task' } };
+  const now = Date.now();
+  const read = (config = '{}') => collectSignals(root, 'task', [traceDir], config, now);
+  const task = read().task_hash;
+  assert.equal(taskSignals(root, 'task', { traceDir }).signals.usage.source, 'unknown');
+  const events = [
+    ['craft-context', 'hook-recall', { displayed_count: 3 }],
+    ['craft-context', 'use', { adopted: true }],
+    ['craft-context', 'feedback', {}],
+    ['craft-codebase', 'impact', { callers: 2, truncated: false }],
+    ['craft-codebase', 'symbol', {}],
+    ['craft-slim', 'compress', { raw_chars: 250, saved_chars: 100 }],
+    ['craft-slim', 'expand', {}],
+    ['craft-datasec', 'PreToolUse', {}],
+    ['craft-datasec', 'PostToolUseFailure', { decision: 'stop_requested' }],
+    ['craft-super-code', 'verify', {}],
+    ['craft-super-code', 'classify', {}],
+    ['craft-usage', 'summary', {}],
+  ] as const;
+  for (const [plugin, cmd, metrics] of events) {
+    recordTrace({ plugin,
+      cmd,
+      metrics,
+      durationMs: 1,
+      repoRoot: root,
+      now: new Date(now),
+      outcome: cmd === 'PreToolUse' ? 'denied' : 'ok' }, options);
+  }
+  const file = recordTrace({ plugin: 'craft-super-code',
+    cmd: 'verify',
+    durationMs: 2,
+    repoRoot: root,
+    now: new Date(now),
+    outcome: 'fail' }, options).path!;
+  const before = read();
+  assert.equal(before.incomplete, false);
+  assert.deepEqual(before.signals.verification.counts, { passes: 1, failures: 1 });
+  assert.deepEqual(before.signals.protection.counts, { denials: 1, stopRequests: 1 });
+  assert.deepEqual(before.signals.compression.counts, { rawChars: 250, savedChars: 100, expansions: 1 });
+  assert.deepEqual(before.signals.recall.counts, { displayed: 3, adoptions: 1 });
+  assert.equal(before.signals.impact.counts!.callers, 2);
+  const lines = fs.readFileSync(file, 'utf8').split('\n');
+  fs.writeFileSync(file, lines.reverse().join('\n') + '\n');
+  assert.deepEqual(read(), before);
+  assert.equal(taskSignals(root, 'other', options).signals.recall.source, 'unknown');
+  assert.equal(taskSignals(root, 'task', { traceDir, env: { CRAFT_TRACE: 'off' } }).signals.impact.source, 'unknown');
+  const usage = { matched: 1, tokens: { input_tokens: 45, output_tokens: null }, reworkTokens: { input_tokens: 2 } };
+  assert.deepEqual(taskSignals(root, 'task', options, usage).signals.usage.counts, { matched: 1, inputTokens: 45, reworkInputTokens: 2 });
+  assert.equal(taskSignals(root, 'task', options, { ...usage, matched: 0 }).signals.usage.source, 'unknown');
+  assert.equal(taskSignals(root, 'task', options, { ...usage, matched: -1 }).signals.usage.source, 'unknown');
+  const event = { schema: 'craft.trace.v1', at: new Date(now).toISOString(), plugin: 'craft-slim', metrics: { task_hash: task, raw_chars: Number.MAX_SAFE_INTEGER } };
+  fs.appendFileSync(file, [event, { ...event, at: new Date(now + 1).toISOString() }, { ...event, schema: 'other' }, { ...event, metrics: null }].map(e => JSON.stringify(e)).join('\n'));
+  assert.equal(read().incomplete, true);
+  fs.writeFileSync(file, 'x'.repeat(1048577));
+  assert.equal(read().incomplete, true);
+});
+
+test('only explicitly selected, fresh and correctly scoped numeric snapshots are accepted', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'provider-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, 'summary.json');
+  const now = Date.now();
+  const read = (config: string) => collectSignals(root, 'task', [], config, now);
+  const sample = { schema: 'craft.observation.v1', role: 'impact', task_hash: read('{}').task_hash, at: new Date(now).toISOString(), counts: { callers: 3 } };
+  const select = (impact: unknown) => read(JSON.stringify({ impact }));
+  const write = (values: object) => fs.writeFileSync(file, JSON.stringify({ ...sample, ...values }));
+  write({ arbitrary: 'do-not-display' });
+  assert.equal(select(false).signals.impact.source, 'disabled');
+  assert.equal(select(file).signals.impact.source, 'external');
+  assert.doesNotMatch(JSON.stringify(select(file)), /do-not-display/);
+  for (const config of ['[]', 'null', '1', '{']) assert.equal(read(config).incomplete, true);
+  for (const value of [true, root, 'relative']) assert.equal(select(value).signals.impact.source, 'unavailable');
+  for (const invalid of [{ schema: 'future' }, { role: 'verification' }, { task_hash: 'other' },
+    { at: new Date(now - 86400001).toISOString() }, { at: new Date(now + 1).toISOString() },
+    ...[null, 1, {}, { callers: -1 }, { callers: '3' }, { allow: 1 }].map(counts => ({ counts }))]) {
+    write(invalid);
+    assert.equal(select(file).signals.impact.source, 'unavailable');
+  }
+  fs.writeFileSync(file, ' '.repeat(16385));
+  assert.equal(select(file).signals.impact.source, 'unavailable');
+  fs.unlinkSync(file);
+  assert.equal(select(file).signals.impact.source, 'unavailable');
+});

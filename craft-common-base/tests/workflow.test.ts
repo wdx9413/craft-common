@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -8,7 +8,7 @@ import { approvedEffects, executeSteps, normalizeSteps, redact, resolveInputs, r
 
 const directories: string[] = [];
 function root(): string {
-  const directory = mkdtempSync(join(tmpdir(), "craft-workflow-"));
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), 'craft-workflow-')));
   directories.push(directory);
   return directory;
 }

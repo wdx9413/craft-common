@@ -10,7 +10,8 @@
   "scripts": {
     "test": "node scripts/run-package-tests.mjs",
     "test:coverage": "node scripts/run-package-tests.mjs",
-    "test:e2e": "node ../.tools/verify-craft-coverage.mjs",
+    "test:e2e": "node ../craft-eval/scripts/ci/plugin-matrix.mjs",
+    "test:e2e:legacy": "node ../.tools/verify-craft-coverage.mjs",
     "test:coverage:inventory": "python3 scripts/coverage-inventory.py"
   },
   "license": "MIT"

@@ -13,5 +13,5 @@
     "types": ["node"],
     "erasableSyntaxOnly": true
   },
-  "include": ["src/**/*.ts"]
+  "include": ["src/**/*.ts", "tests/doctor.test.ts", "tests/workflow.test.ts", "tests/trace.test.ts", "tests/task-signals.test.ts"]
 }

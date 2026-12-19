@@ -133,3 +133,15 @@ test("recordTrace writes primary JSONL, prunes old files, respects CRAFT_TRACE=o
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('shared task fingerprints are root-bound, opaque and preserve explicit attribution', t => {
+  const traceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-scope-'));
+  t.after(() => fs.rmSync(traceDir, { recursive: true }));
+  const record = (repoRoot: string, metrics = {}) => recordTrace({
+    repoRoot, plugin: 'craft-slim', cmd: 'expand', outcome: 'ok', durationMs: 3, metrics,
+  }, { traceDir, env: { SC_TASK_ID: 'fixture-id' } }).event!.metrics.task_hash;
+  assert.match(String(record('A')), /^[a-f0-9]{24}$/);
+  assert.notEqual(record('A'), record('B'));
+  assert.equal(record('A', { task_hash: 'a'.repeat(24) }), 'a'.repeat(24));
+  assert.ok(!JSON.stringify(readTraces({ traceDir })).includes('fixture-id'));
+});

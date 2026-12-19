@@ -11,6 +11,8 @@
  *     automatically falling back to `<repo>/.craft/tmp/trace-YYYY-MM-DD.jsonl`
  *     when the home directory is read-only/sandboxed. Always fails open.
  */
+import { collectSignals, type UsageObservation } from './task-signals.ts';
+import { createHash } from 'node:crypto';
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -19,6 +21,7 @@ export const CRAFT_TRACE_SCHEMA = "craft.trace.v1";
 export const DEFAULT_TRACE_RETENTION_DAYS = 30;
 
 export type TracePlugin =
+  | 'craft-slim'
   | "craft-codebase"
   | "craft-super-code"
   | "craft-context"
@@ -148,7 +151,9 @@ export function recordTrace(input: RecordTraceInput, options: TraceOptions = {})
     repo: repoRoot ? path.basename(path.resolve(repoRoot)) : "(unknown)",
     duration_ms: Math.max(0, Math.round(input.durationMs)),
     outcome: input.outcome,
-    metrics: input.metrics ?? {},
+    metrics: repoRoot && env.SC_TASK_ID && !input.metrics?.task_hash
+      ? { ...input.metrics, task_hash: createHash('sha256').update(JSON.stringify([path.resolve(repoRoot), env.SC_TASK_ID])).digest('hex').slice(0, 24) }
+      : input.metrics ?? {},
   };
 
   const day = formatDayUtc(now);
@@ -214,4 +219,11 @@ export function readTraces(options: ReadTracesOptions = {}): TraceEvent[] {
 
   events.sort((a, b) => a.at.localeCompare(b.at));
   return events;
+}
+
+export function taskSignals(root: string, taskId: string, options: TraceOptions = {}, usage?: UsageObservation) {
+  const env = options.env ?? process.env;
+  const { primaryDir, fallbackDir } = resolveTraceDirs({ ...options, repoRoot: root });
+  const dirs = String(env.CRAFT_TRACE).trim().toLowerCase() === 'off' ? [] : [primaryDir, fallbackDir!];
+  return collectSignals(root, taskId, dirs, env.CRAFT_TASK_PROVIDERS ?? '{}', Date.now(), usage);
 }
