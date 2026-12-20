@@ -137,3 +137,24 @@ test('replayed events count once but simultaneous independent observations survi
   fs.appendFileSync(first.path!, legacy + '\n' + legacy + '\n');
   assert.equal(readTraces({ traceDir: root }).length, 4);
 });
+
+test('expansion measurements never report partial or unsafe totals', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'expand-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const n of [-1, Number.MAX_SAFE_INTEGER]) {
+    const task = String(n);
+    for (const value of [2, n, 3]) {
+      recordTrace({ plugin: 'craft-slim',
+        cmd: 'expand',
+        durationMs: 1,
+        repoRoot: root,
+        outcome: 'ok',
+        metrics: { expanded_chars: value } },
+      { traceDir: root, env: { SC_TASK_ID: task } });
+    }
+    const read = (config: string) => collectSignals(root, task, [root], config, Date.now());
+    assert.equal(read('{}').incomplete, true);
+    assert.deepEqual(read('{}').signals.compression.counts, { expansions: 3 });
+    assert.equal(read('{"compression":false}').incomplete, false);
+  }
+});
