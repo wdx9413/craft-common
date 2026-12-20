@@ -17,6 +17,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+export { taskHash };
 export const CRAFT_TRACE_SCHEMA = "craft.trace.v1";
 export const DEFAULT_TRACE_RETENTION_DAYS = 30;
 
