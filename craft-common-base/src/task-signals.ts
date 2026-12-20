@@ -53,6 +53,7 @@ export function taskHash(root: string, taskId: string, group?: string) {
 
 export function collectSignals(root: string, taskId: string, dirs: string[], providers: string, now: number, usage?: UsageObservation, group?: string) {
   const task = taskHash(root, taskId, group);
+  const seen = new Map<string, string>();
   const signals: Record<string, Result> = {};
   const summary = { task_hash: task, advisory: true, windowDays: 7, incomplete: false, signals };
   let config: Record<string, unknown>;
@@ -96,6 +97,16 @@ export function collectSignals(root: string, taskId: string, dirs: string[], pro
             const m = event.metrics;
             const age = now - Date.parse(event.at);
             if (event.schema !== 'craft.trace.v1' || m?.task_hash !== task || !(age >= 0 && age <= 7 * day)) continue;
+            // Old writers have no ID. Preserve their simultaneous observations.
+            if (typeof event.eventId === 'string') {
+              const key = JSON.stringify([event.plugin, event.eventId]);
+              const previous = seen.get(key);
+              if (previous !== undefined) {
+                if (previous !== line) summary.incomplete = true;
+                continue;
+              }
+              seen.set(key, line);
+            }
             switch (event.plugin) {
               case 'craft-context':
                 if (event.cmd === 'hook-recall') add('recall', 'displayed', m.displayed_count);

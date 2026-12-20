@@ -110,3 +110,26 @@ test('only an explicitly shared group joins task observations across working dir
   assert.equal(taskSignals('/b', 'other', options).signals.compression.source, 'unknown');
   assert.equal(taskSignals('/b', 'fix', { traceDir, env: {} }).signals.compression.source, 'unknown');
 });
+
+test('replayed events count once but simultaneous independent observations survive', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'signals-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const now = new Date();
+  const write = () => recordTrace({ plugin: 'craft-slim',
+    cmd: 'expand',
+    durationMs: 1,
+    now,
+    repoRoot: root,
+    outcome: 'ok',
+    metrics: { expanded_chars: 8 } },
+  { traceDir: root, env: { SC_TASK_ID: 'task' } });
+  const first = write();
+  write();
+  fs.appendFileSync(first.path!, JSON.stringify(first.event) + '\n');
+  const read = () => collectSignals(root, 'task', [root], '{}', now.getTime());
+  assert.deepEqual(read().signals.compression.counts, { expansions: 2, expandedChars: 16 });
+  assert.equal(read().incomplete, false);
+  fs.appendFileSync(first.path!, JSON.stringify({ ...first.event, metrics: { ...first.event!.metrics, expanded_chars: 55 } }) + '\n');
+  assert.equal(read().incomplete, true);
+  assert.equal(read().signals.compression.counts!.expandedChars, 16);
+});

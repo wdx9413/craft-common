@@ -10,8 +10,11 @@ export interface ProjectIdentity {
   worktreeId: string;
   deviceId: string;
 }
-export interface TaskIdentity { taskId: string; sessionId?: string; host?: string; project?: ProjectIdentity }
+export interface TaskIdentity { taskId: string; parentTaskId?: string; taskGroup?: string; sessionId?: string; host?: string; project?: ProjectIdentity }
 export interface Evidence {
+  digest?: string;
+  scope?: string[];
+  verification?: 'verified' | 'unverified' | 'stale';
   source: string;
   observedAt: string;
   revision?: string;
@@ -34,6 +37,37 @@ export interface Outcome {
   feedback?: ContextReference[];
 }
 export interface CapabilityStatus { name: string; health: 'available' | 'degraded' | 'missing'; supports: string[]; reason?: string }
+
+export interface TaskNode {
+  identity: TaskIdentity;
+  goal: string;
+  repositories: string[];
+  scope: string[];
+  dependencies: string[];
+  acceptance: string[];
+  verification: string[];
+  risk: 'low' | 'normal' | 'high';
+  status: 'pending' | 'running' | 'blocked' | 'complete';
+}
+export type TaskObservation = Observation & { action: string; eventId: string };
+export type CapabilityAvailability = CapabilityStatus;
+export interface KnowledgeUsage extends ContextReference {
+  outcome: 'displayed' | 'adopted' | 'success' | 'failure' | 'unknown';
+  evidence?: Evidence[];
+}
+export interface CostObservation {
+  inputTokens: number;
+  cachedInputTokens: number;
+  outputTokens: number;
+  durationMs: number;
+  calls: number;
+  billed?: { micros: number; currency: string; evidence: Evidence };
+}
+export interface DataDecision {
+  destination: string;
+  recommendation: 'allow' | 'redact' | 'block' | 'unavailable';
+  execution: 'allowed' | 'redacted' | 'blocked' | 'unknown';
+}
 
 function digest(...parts: string[]) {
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');

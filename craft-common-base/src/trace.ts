@@ -12,6 +12,7 @@
  *     when the home directory is read-only/sandboxed. Always fails open.
  */
 import { collectSignals, taskHash, type UsageObservation } from './task-signals.ts';
+import { randomUUID } from 'node:crypto';
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -43,6 +44,7 @@ export type TraceOutcome =
 export type TraceMetricValue = string | number | boolean | readonly string[];
 
 export interface TraceEvent {
+  readonly eventId?: string;
   readonly schema: typeof CRAFT_TRACE_SCHEMA;
   readonly at: string;
   readonly plugin: TracePlugin;
@@ -142,6 +144,7 @@ export function recordTrace(input: RecordTraceInput, options: TraceOptions = {})
   const now = input.now ?? new Date();
   const repoRoot = input.repoRoot ?? options.repoRoot;
   const event: TraceEvent = {
+    eventId: randomUUID(),
     schema: CRAFT_TRACE_SCHEMA,
     at: now.toISOString(),
     plugin: input.plugin,
