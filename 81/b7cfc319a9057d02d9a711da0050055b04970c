@@ -1,0 +1,19 @@
+craft-common-base/src/trace.ts
+  s_722bb1d1e6fd32::t_11ab4fb2ed74a4 20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8-2612172125.163",
+  "base_commit_sha": "81b7cfc319a9057d02d9a711da0050055b04970c",
+  "prompts": {},
+  "sessions": {
+    "s_722bb1d1e6fd32": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a292e5-2a26-7f61-a269-9d585c62b603",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "weidongxuan <weidongxuan@didiglobal.com>"
+    }
+  }
+}
