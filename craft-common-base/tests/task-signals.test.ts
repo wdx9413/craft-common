@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { taskSignals, recordTrace } from '../src/trace.ts';
+import { taskSignals, recordTrace, readTraces } from '../src/trace.ts';
 import { collectSignals } from '../src/task-signals.ts';
 
 test('task observations remain optional, workspace-bound and order independent', t => {
@@ -132,4 +132,8 @@ test('replayed events count once but simultaneous independent observations survi
   fs.appendFileSync(first.path!, JSON.stringify({ ...first.event, metrics: { ...first.event!.metrics, expanded_chars: 55 } }) + '\n');
   assert.equal(read().incomplete, true);
   assert.equal(read().signals.compression.counts!.expandedChars, 16);
+  assert.equal(readTraces({ traceDir: root }).length, 2);
+  const legacy = JSON.stringify({ ...first.event, eventId: undefined });
+  fs.appendFileSync(first.path!, legacy + '\n' + legacy + '\n');
+  assert.equal(readTraces({ traceDir: root }).length, 4);
 });

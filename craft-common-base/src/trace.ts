@@ -188,6 +188,7 @@ export function readTraces(options: ReadTracesOptions = {}): TraceEvent[] {
   const { primaryDir, fallbackDir } = resolveTraceDirs(options);
   const dirs = fallbackDir && fallbackDir !== primaryDir ? [primaryDir, fallbackDir] : [primaryDir];
   const events: TraceEvent[] = [];
+  const seen = new Set<string>();
 
   for (const dir of dirs) {
     let files: string[];
@@ -211,6 +212,11 @@ export function readTraces(options: ReadTracesOptions = {}): TraceEvent[] {
           if (parsed.schema !== CRAFT_TRACE_SCHEMA) continue;
           if (parsed.at < sinceIso) continue;
           if (options.plugin && options.plugin !== "all" && parsed.plugin !== options.plugin) continue;
+          if (typeof parsed.eventId === 'string') {
+            const key = JSON.stringify([parsed.plugin, parsed.eventId]);
+            if (seen.has(key)) continue;
+            seen.add(key);
+          }
           events.push(parsed);
         } catch {
           // ignore corrupted line
