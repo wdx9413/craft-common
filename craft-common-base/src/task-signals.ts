@@ -51,11 +51,11 @@ export function taskHash(root: string, taskId: string, group?: string) {
   return createHash('sha256').update(JSON.stringify(scope)).digest('hex').slice(0, 24);
 }
 
-export function collectSignals(root: string, taskId: string, dirs: string[], providers: string, now: number, usage?: UsageObservation, group?: string) {
+export function collectSignals(root: string, taskId: string, dirs: string[], providers: string, now: number, usage?: UsageObservation, group?: string, recentExpansionsOnly = false) {
   const task = taskHash(root, taskId, group);
   const seen = new Map<string, string>();
   const signals: Record<string, Result> = {};
-  const summary = { task_hash: task, advisory: true, windowDays: 7, incomplete: false, signals };
+  const summary = { task_hash: task, advisory: true, windowDays: recentExpansionsOnly ? 1 : 7, incomplete: false, signals };
   let config: Record<string, unknown>;
   try {
     config = JSON.parse(providers);
@@ -65,6 +65,10 @@ export function collectSignals(root: string, taskId: string, dirs: string[], pro
     summary.incomplete = true;
   }
   for (const role of Object.keys(fields) as Role[]) {
+    if (recentExpansionsOnly && Object.hasOwn(config, role)) {
+      signals[role] = { source: 'disabled' };
+      continue;
+    }
     signals[role] = Object.hasOwn(config, role) ? replacement(config[role], role, task, now) : { source: 'unknown' };
   }
   if (signals.usage.source === 'unknown' && usage && valid(usage.matched) && usage.matched > 0) {
@@ -86,7 +90,7 @@ export function collectSignals(root: string, taskId: string, dirs: string[], pro
   }
   // Only inspect the existing daily partitions. No plugin discovery or dynamic loading.
   for (const [index, dir] of dirs.entries()) {
-    for (let i = 0; i <= 7; i++) {
+    for (let i = 0; i <= summary.windowDays; i++) {
       const date = new Date(now - i * day).toISOString().slice(0, 10);
       const file = path.join(dir, (index ? 'trace-' : 'events-') + date + '.jsonl');
       if (!fs.existsSync(file)) continue;
@@ -97,7 +101,7 @@ export function collectSignals(root: string, taskId: string, dirs: string[], pro
             const event = JSON.parse(line);
             const m = event.metrics;
             const age = now - Date.parse(event.at);
-            if (event.schema !== 'craft.trace.v1' || m?.task_hash !== task || !(age >= 0 && age <= 7 * day)) continue;
+            if (event.schema !== 'craft.trace.v1' || m?.task_hash !== task || !(age >= 0 && age <= summary.windowDays * day)) continue;
             // Old writers have no ID. Preserve their simultaneous observations.
             if (typeof event.eventId === 'string') {
               const key = JSON.stringify([event.plugin, event.eventId]);
@@ -107,6 +111,14 @@ export function collectSignals(root: string, taskId: string, dirs: string[], pro
                 continue;
               }
               seen.set(key, line);
+            }
+            if (recentExpansionsOnly) {
+              if (event.plugin === 'craft-context' && event.cmd === 'hook-recall' && m.expansion_advice === true) {
+                add('compression', 'advised', 1);
+              }
+              if (event.plugin !== 'craft-slim' || event.cmd !== 'expand' || event.outcome !== 'ok'
+                  || typeof event.eventId !== 'string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u.test(event.eventId)
+                  || !valid(m.expanded_chars) || m.expanded_chars === 0) continue;
             }
             switch (event.plugin) {
               case 'craft-context':

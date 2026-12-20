@@ -229,9 +229,9 @@ export function readTraces(options: ReadTracesOptions = {}): TraceEvent[] {
   return events;
 }
 
-export function taskSignals(root: string, taskId: string, options: TraceOptions = {}, usage?: UsageObservation) {
+export function taskSignals(root: string, taskId: string, options: TraceOptions & { recentExpansionsOnly?: boolean } = {}, usage?: UsageObservation) {
   const env = options.env ?? process.env;
   const { primaryDir, fallbackDir } = resolveTraceDirs({ ...options, repoRoot: root });
   const dirs = String(env.CRAFT_TRACE).trim().toLowerCase() === 'off' ? [] : [primaryDir, fallbackDir!];
-  return collectSignals(root, taskId, dirs, env.CRAFT_TASK_PROVIDERS ?? '{}', Date.now(), usage, env.CRAFT_TASK_GROUP);
+  return collectSignals(root, taskId, dirs, env.CRAFT_TASK_PROVIDERS ?? '{}', Date.now(), usage, env.CRAFT_TASK_GROUP, options.recentExpansionsOnly);
 }

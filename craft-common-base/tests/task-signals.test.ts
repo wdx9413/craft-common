@@ -158,3 +158,42 @@ test('expansion measurements never report partial or unsafe totals', (t) => {
     assert.equal(read('{"compression":false}').incomplete, false);
   }
 });
+
+test('recent expansion advice requires unique successful local receipts within 24 hours', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'advice-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const options = { traceDir: root, env: { SC_TASK_ID: 'case' }, recentExpansionsOnly: true };
+  const write = (now: Date, outcome: 'fail' | 'ok', amount: number) => recordTrace({
+    plugin: 'craft-slim',
+    cmd: 'expand',
+    durationMs: 1,
+    repoRoot: root,
+    metrics: { expanded_chars: amount },
+    outcome,
+    now,
+  }, options);
+  const receipt = write(new Date(), 'ok', 12);
+  write(new Date(Date.now() - 86400001), 'ok', 11);
+  write(new Date(), 'fail', 25);
+  write(new Date(), 'ok', 0);
+  write(new Date(), 'ok', -1);
+  fs.appendFileSync(receipt.path!, JSON.stringify(receipt.event) + '\n');
+  fs.appendFileSync(receipt.path!, JSON.stringify({ ...receipt.event, eventId: undefined }) + '\n');
+  fs.appendFileSync(receipt.path!, JSON.stringify({ ...receipt.event, eventId: 'invalid' }) + '\n');
+  recordTrace({ plugin: 'craft-context',
+    cmd: 'hook-recall',
+    durationMs: 1,
+    repoRoot: root,
+    metrics: { expansion_advice: true },
+    outcome: 'ok' }, options);
+  const read = () => taskSignals(root, 'case', options);
+  assert.equal(read().windowDays, 1);
+  const env = { ...options.env, CRAFT_TASK_PROVIDERS: '{"compression":false}' };
+  assert.equal(taskSignals(root, 'case', { ...options, env }).signals.compression.source, 'disabled');
+  assert.deepEqual(read().signals.compression.counts, { expansions: 1, expandedChars: 12, advised: 1 });
+  write(new Date(), 'ok', 18);
+  assert.equal(read().signals.compression.counts!.expandedChars, 30);
+  fs.appendFileSync(receipt.path!, JSON.stringify({ ...receipt.event, outcome: 'fail' }) + '\n');
+  assert.equal(read().incomplete, true);
+  assert.equal(taskSignals(root, 'case', { ...options, recentExpansionsOnly: false }).windowDays, 7);
+});
