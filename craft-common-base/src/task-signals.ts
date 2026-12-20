@@ -6,7 +6,7 @@ import path from 'node:path';
 const fields = {
   recall: ['displayed', 'adoptions'],
   impact: ['callers', 'truncated'],
-  compression: ['rawChars', 'savedChars', 'expansions'],
+  compression: ['rawChars', 'savedChars', 'expansions', 'expandedChars'],
   protection: ['denials', 'stopRequests'],
   verification: ['passes', 'failures'],
   usage: ['matched', 'inputTokens', 'outputTokens', 'reworkInputTokens'],
@@ -46,8 +46,13 @@ export interface UsageObservation {
   reworkTokens: { input_tokens: number | null };
 }
 
-export function collectSignals(root: string, taskId: string, dirs: string[], providers: string, now: number, usage?: UsageObservation) {
-  const task = createHash('sha256').update(JSON.stringify([path.resolve(root), taskId])).digest('hex').slice(0, 24);
+export function taskHash(root: string, taskId: string, group?: string) {
+  const scope = group?.trim() ? ['group', group, taskId] : [path.resolve(root), taskId];
+  return createHash('sha256').update(JSON.stringify(scope)).digest('hex').slice(0, 24);
+}
+
+export function collectSignals(root: string, taskId: string, dirs: string[], providers: string, now: number, usage?: UsageObservation, group?: string) {
+  const task = taskHash(root, taskId, group);
   const signals: Record<string, Result> = {};
   const summary = { task_hash: task, advisory: true, windowDays: 7, incomplete: false, signals };
   let config: Record<string, unknown>;
@@ -103,7 +108,10 @@ export function collectSignals(root: string, taskId: string, dirs: string[], pro
                 }
                 break;
               case 'craft-slim':
-                if (event.cmd === 'expand') add('compression', 'expansions', 1);
+                if (event.cmd === 'expand') {
+                  add('compression', 'expansions', 1);
+                  add('compression', 'expandedChars', m.expanded_chars);
+                }
                 add('compression', 'rawChars', m.raw_chars);
                 add('compression', 'savedChars', m.saved_chars);
                 break;

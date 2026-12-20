@@ -15,3 +15,4 @@ export * from "./craft-config.ts";
 export * from "./compact-output.ts";
 export * from "./cli-install.ts";
 export * from "./trace.ts";
+export * from './identity.ts';

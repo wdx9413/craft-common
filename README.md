@@ -59,3 +59,9 @@ pnpm run test:coverage:inventory      # Windows: py scripts/coverage-inventory.p
 
 **当前状态**：`craft-common-base`、`craft-common-log`、`craft-common-ontology` 已完整；`craft-common-store-local` 仍有历史覆盖率缺口（8 个文件），因此该门禁**暂不接入默认 `test` 链**——它现在能失败，接入即红。补齐 store-local 的测试后再把它并入默认链。
 
+
+## 项目身份与任务观察
+
+从 craft-common-base 引入 projectIdentity(root, binding)。同一设备上的 Git 公共目录标识仓库，工作树单独标识，独立克隆默认隔离。gitVerified 为假时按本地目录降级。只有明确绑定同一项目的仓库才传相同 binding。设备与文件系统变化后需要重新确认绑定。
+
+SC_TASK_ID 默认按项目路径关联本地 trace。多仓协作时，仅在参与仓库的进程内同时设置同一 CRAFT_TASK_GROUP 和 SC_TASK_ID，可得到相同的 task_hash。摘要只用于关联，不能授权访问。Evidence、Observation、ContextReference、Outcome 和 CapabilityStatus 描述来源、缺测、采用、反馈和能力范围。汇总时保留 unknown 与 missing，外部提供者缺失或快照过期时不能推断通过。

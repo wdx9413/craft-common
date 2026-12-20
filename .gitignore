@@ -10,3 +10,9 @@ coverage/
 *.orig
 *.rej
 *.tgz
+
+# Private development task evidence
+/.craft/tmp/
+
+# Local automation checkpoints
+/.super-code/loop/

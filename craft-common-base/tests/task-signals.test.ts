@@ -22,7 +22,7 @@ test('task observations remain optional, workspace-bound and order independent',
     ['craft-codebase', 'impact', { callers: 2, truncated: false }],
     ['craft-codebase', 'symbol', {}],
     ['craft-slim', 'compress', { raw_chars: 250, saved_chars: 100 }],
-    ['craft-slim', 'expand', {}],
+    ['craft-slim', 'expand', { expanded_chars: 42 }],
     ['craft-datasec', 'PreToolUse', {}],
     ['craft-datasec', 'PostToolUseFailure', { decision: 'stop_requested' }],
     ['craft-super-code', 'verify', {}],
@@ -48,7 +48,7 @@ test('task observations remain optional, workspace-bound and order independent',
   assert.equal(before.incomplete, false);
   assert.deepEqual(before.signals.verification.counts, { passes: 1, failures: 1 });
   assert.deepEqual(before.signals.protection.counts, { denials: 1, stopRequests: 1 });
-  assert.deepEqual(before.signals.compression.counts, { rawChars: 250, savedChars: 100, expansions: 1 });
+  assert.deepEqual(before.signals.compression.counts, { rawChars: 250, savedChars: 100, expansions: 1, expandedChars: 42 });
   assert.deepEqual(before.signals.recall.counts, { displayed: 3, adoptions: 1 });
   assert.equal(before.signals.impact.counts!.callers, 2);
   const lines = fs.readFileSync(file, 'utf8').split('\n');
@@ -92,4 +92,21 @@ test('only explicitly selected, fresh and correctly scoped numeric snapshots are
   assert.equal(select(file).signals.impact.source, 'unavailable');
   fs.unlinkSync(file);
   assert.equal(select(file).signals.impact.source, 'unavailable');
+});
+
+test('only an explicitly shared group joins task observations across working directories', (t) => {
+  const traceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'task-group-'));
+  t.after(() => fs.rmSync(traceDir, { recursive: true, force: true }));
+  const options = { traceDir, env: { SC_TASK_ID: 'fix', CRAFT_TASK_GROUP: 'private-group' } };
+  const event = recordTrace({ plugin: 'craft-slim',
+    cmd: 'slim',
+    repoRoot: '/a',
+    outcome: 'ok',
+    durationMs: 1,
+    metrics: { task_hash: 'legacy', saved_chars: 83 } }, options);
+  assert.doesNotMatch(JSON.stringify(event.event), /private-group/);
+  const group = taskSignals('/b', 'fix', options);
+  assert.equal(group.signals.compression.counts?.savedChars, 83);
+  assert.equal(taskSignals('/b', 'other', options).signals.compression.source, 'unknown');
+  assert.equal(taskSignals('/b', 'fix', { traceDir, env: {} }).signals.compression.source, 'unknown');
 });
