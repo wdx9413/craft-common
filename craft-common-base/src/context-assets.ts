@@ -1,9 +1,11 @@
+import { realpathSync, existsSync } from 'node:fs';
+import { resolve, relative, isAbsolute, dirname, join, sep } from 'node:path';
 import type { JsonObject } from "craft-common-store-local/store";
 import { stableDigest } from "./digest.ts";
 import { scopeFromKey } from "./scope-policy.ts";
 import { text } from "./validation.ts";
 
-export const CONTEXT_ASSET_MEMBERS = ["knowledge", "memory", "experience", "codebase", "history", "state"] as const;
+export const CONTEXT_ASSET_MEMBERS = ["knowledge", "memory", "experience", "notes", "codebase", "history", "state"] as const;
 export const DEFAULT_CONTEXT_MAX_ITEMS = 3;
 export const DEFAULT_CONTEXT_MAX_CHARS = 1_200;
 
@@ -59,4 +61,38 @@ export class ContextBudget {
     }
     this.items += items; this.chars += chars; return true;
   }
+}
+
+export const NOTE_SUBJECTS = ['device','directory','file','project','module','domain','service','issue','decision','note'] as const;
+export type NoteSubjectType = typeof NOTE_SUBJECTS[number];
+
+/** Stored records remain inspectable even when they cannot be used as facts. */
+export function trustedNote(status: string, verified: boolean, current: boolean): boolean {
+  return (status === 'confirmed' || status === 'active') && verified && current;
+}
+
+/** Only navigation metadata leaves the repo. Do not follow external links. */
+export function knowledgeEntries(root: string, targets: readonly string[], locations: readonly string[] = []) {
+  const base = realpathSync(root);
+  const dirs = new Set(['.']);
+  for (const target of targets.slice(0,100)) {
+    const rel = relative(base,resolve(base,target));
+    if (rel.startsWith('..') || isAbsolute(rel)) continue;
+    let dir = rel;
+    while (dir && dir !== '.') {
+      dirs.add(dir);
+      dir = dirname(dir);
+    }
+  }
+  const candidates = new Set<string>();
+  for (const file of ['AGENTS.md','README.md']) for (const dir of dirs) candidates.add(join(dir,file));
+  for (const doc of locations.length ? locations : ['docs/domain','docs/architecture','docs/decisions',
+    'docs/adr','docs/contracts','docs/requirements','docs/testing','docs/runbooks']) candidates.add(doc);
+  const found: string[] = [];
+  for (const candidate of candidates) {
+    const full = resolve(base,candidate);
+    if (!full.startsWith(base + sep) || !existsSync(full) || realpathSync(full) !== full) continue;
+    found.push(candidate);
+  }
+  return found;
 }

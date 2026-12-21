@@ -1,11 +1,14 @@
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CONTEXT_ASSET_MEMBERS, ContextBudget, ContextBudgetError, contextAssetKey, contextAssetMatches, contextAssetRef, DEFAULT_CONTEXT_MAX_CHARS, DEFAULT_CONTEXT_MAX_ITEMS, requiredContextRef } from "../src/context-assets.ts";
+import { knowledgeEntries, trustedNote, CONTEXT_ASSET_MEMBERS, ContextBudget, ContextBudgetError, contextAssetKey, contextAssetMatches, contextAssetRef, DEFAULT_CONTEXT_MAX_CHARS, DEFAULT_CONTEXT_MAX_ITEMS, requiredContextRef } from "../src/context-assets.ts";
 
 const scope = { kind: "project", id: "p" };
 
 test("context asset references require an explicit identity and version", () => {
-  assert.equal(CONTEXT_ASSET_MEMBERS.length, 6);
+  assert.equal(CONTEXT_ASSET_MEMBERS.length, 7);
   assert.equal(DEFAULT_CONTEXT_MAX_ITEMS, 3);
   assert.equal(DEFAULT_CONTEXT_MAX_CHARS, 1200);
   const ref = contextAssetRef("memory", { memory_id: "m1", memory_version: 2, content_digest: "sha256:x" }, scope);
@@ -70,4 +73,26 @@ test("context budgets enforce bounded reservations", () => {
   assert.equal(budget.reserve(1, 6, true, "fits"), true);
   assert.equal(budget.items, 2);
   assert.equal(budget.chars, 10);
+});
+
+test('notes share revision identity and only current verified objects are facts', () => {
+  assert.equal(contextAssetKey(contextAssetRef('notes',{id:'n',version:2},scope)), 'notes:n@2');
+  for (const status of ['confirmed','active']) {
+    assert.ok(trustedNote(status,true,true));
+    assert.ok(!trustedNote(status,false,true));
+    assert.ok(!trustedNote(status,true,false));
+  }
+  for (const status of ['candidate','legacy_unreviewed','revoked','needs_review','draft'])
+    assert.ok(!trustedNote(status,true,true));
+});
+
+test('knowledge discovery includes scoped rules and omits links and parent paths', t => {
+  const root = mkdtempSync(join(tmpdir(),'knowledge-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  mkdirSync(join(root,'billing'));
+  writeFileSync(join(root,'billing','AGENTS.md'),'billing');
+  writeFileSync(join(root,'README.md'),'overview');
+  symlinkSync(join(root,'README.md'),join(root,'AGENTS.md'));
+  assert.deepEqual(knowledgeEntries(root,['billing/index.ts','../outside','.']),['billing/AGENTS.md','README.md']);
+  assert.deepEqual(knowledgeEntries(root,[],['billing','..']),['README.md','billing']);
 });
