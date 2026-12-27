@@ -10,6 +10,7 @@ import {
   readTraces,
   recordTrace,
   resolveTraceDirs,
+  taskSignals,
 } from "../src/trace.ts";
 
 test("detectTraceHost resolves explicit, host-specific, and default cli hosts", () => {
@@ -30,16 +31,26 @@ test("detectTraceHost resolves explicit, host-specific, and default cli hosts", 
 test("resolveTraceDirs expands tilde and handles default/fallback dirs", () => {
   const withTilde = resolveTraceDirs({ traceDir: "~/.craft-traces-custom", repoRoot: "/tmp/demo-repo" });
   assert.equal(withTilde.primaryDir, path.join(os.homedir(), ".craft-traces-custom"));
-  assert.equal(withTilde.fallbackDir, path.join(path.resolve("/tmp/demo-repo"), ".craft", "tmp"));
+  assert.equal(path.dirname(withTilde.fallbackDir!), path.join(os.tmpdir(), "craft-data", "runtime", "trace"));
+  assert.notEqual(withTilde.fallbackDir, resolveTraceDirs({ repoRoot: "/tmp/other/demo-repo" }).fallbackDir);
 
+  const env = { CRAFT_DATA_DIR: "~/data", CRAFT_TRACE_DIR: "~/custom" };
+  assert.equal(resolveTraceDirs({ env, traceDir: "~/explicit" }).primaryDir, path.join(os.homedir(), "explicit"));
+  assert.equal(resolveTraceDirs({ env }).primaryDir, path.join(os.homedir(), "custom"));
+  assert.equal(resolveTraceDirs({ env: { ...env, CRAFT_TRACE_DIR: " " } }).primaryDir, path.join(os.homedir(), "data", "runtime", "trace"));
   const envDefault = resolveTraceDirs({ env: {} });
-  assert.equal(envDefault.primaryDir, path.join(os.homedir(), ".craft-traces"));
+  assert.equal(envDefault.primaryDir, path.join(os.homedir(), ".craft_data", "runtime", "trace"));
   assert.equal(envDefault.fallbackDir, null);
   assert.ok(resolveTraceDirs().primaryDir.length > 0);
 });
 
-test("recordTrace writes primary JSONL, prunes old files, respects CRAFT_TRACE=off, falls back on unwritable primary, and reads filtered traces", () => {
+test("recordTrace writes primary JSONL, prunes old files, respects CRAFT_TRACE=off, falls back on unwritable primary, and reads filtered traces", t => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "craft-trace-test-"));
+  t.mock.method(os, "tmpdir", () => tmp);
+  t.mock.method(os, "homedir", () => tmp);
+  const env = process.env;
+  process.env = {};
+  t.after(() => { process.env = env; });
   const primary = path.join(tmp, "primary");
   const repo = path.join(tmp, "repo-a");
   fs.mkdirSync(primary, { recursive: true });
@@ -80,20 +91,25 @@ test("recordTrace writes primary JSONL, prunes old files, respects CRAFT_TRACE=o
     assert.equal(r2.event?.repo, "(unknown)");
     assert.equal(r2.event?.duration_ms, 0);
 
-    // Unwritable primary (file blocking mkdir) triggers fallback to repo/.craft/tmp
+    // Block mkdir without relying on POSIX permission bits.
     const blockingFile = path.join(tmp, "not-a-dir");
     fs.writeFileSync(blockingFile, "block", "utf8");
     const rFallback = recordTrace(
       { plugin: "craft-super-code", cmd: "verify", outcome: "fail", durationMs: 88, repoRoot: repo, host: "antigravity", now: new Date("2026-12-17T04:10:00.000Z") },
-      { traceDir: path.join(blockingFile, "nested"), repoRoot: repo, env: {} },
+      { traceDir: path.join(blockingFile, "nested"), env: {} },
     );
+    const fallback = resolveTraceDirs({ repoRoot: repo }).fallbackDir!;
     assert.equal(rFallback.written, true);
-    assert.match(rFallback.path!, /\.craft\/tmp\/trace-2026-12-17\.jsonl$/);
+    assert.equal(fs.existsSync(path.join(repo, ".craft")), false);
+    assert.equal(rFallback.path, path.join(fallback, "trace-2026-12-17.jsonl"));
+    assert.deepEqual(JSON.parse(fs.readFileSync(rFallback.path, "utf8")), rFallback.event);
 
     // Both primary and fallback unwritable -> fails open without throwing
+    const otherRepo = path.join(tmp, "repo-b");
+    fs.writeFileSync(resolveTraceDirs({ repoRoot: otherRepo }).fallbackDir!, "block");
     const rFailOpen = recordTrace(
       { plugin: "craft-datasec", cmd: "PreToolUse", outcome: "denied", durationMs: 2, now },
-      { traceDir: path.join(blockingFile, "a"), repoRoot: path.join(blockingFile, "b"), env: {} },
+      { traceDir: path.join(blockingFile, "a"), repoRoot: otherRepo, env: {} },
     );
     assert.equal(rFailOpen.written, false);
     assert.equal(rFailOpen.path, null);
@@ -104,6 +120,10 @@ test("recordTrace writes primary JSONL, prunes old files, respects CRAFT_TRACE=o
       { traceDir: path.join(blockingFile, "c"), env: {} },
     );
     assert.equal(rNoFallback.written, false);
+    // A system temporary directory inside the checkout is not a safe fallback.
+    assert.equal(recordTrace({ plugin: "craft-datasec", cmd: "Stop", outcome: "ok", durationMs: 1, now },
+      { traceDir: blockingFile, repoRoot: tmp }).written, false);
+    assert.equal(fs.existsSync(path.join(tmp, ".craft")), false);
 
     // Inject malformed, wrong-schema, empty, and stale lines into primary file + unreadable file entry
     fs.appendFileSync(
@@ -123,15 +143,39 @@ test("recordTrace writes primary JSONL, prunes old files, respects CRAFT_TRACE=o
     // Missing directory + same-dir dedup + explicit retentionDays + default options
     assert.deepEqual(readTraces({ traceDir: path.join(tmp, "missing"), days: 7 }), []);
     assert.equal(readTraces({ traceDir: primary, days: 7, plugin: "all", nowMs: now.getTime() + 3_600_000 }).length, 2);
-    assert.equal(readTraces({ traceDir: path.join(repo, ".craft", "tmp"), repoRoot: repo, days: 7, nowMs: now.getTime() + 3_600_000 }).length, 1);
-    assert.equal(Array.isArray(readTraces()), true);
+    assert.equal(readTraces({ traceDir: fallback, repoRoot: repo, days: 7, nowMs: now.getTime() + 3_600_000 }).length, 1);
     assert.equal(recordTrace({ plugin: "craft-usage", cmd: "summary", outcome: "ok", durationMs: 1 }, { traceDir: primary, retentionDays: 7, env: {} }).written, true);
-    assert.equal(recordTrace({ plugin: "craft-usage", cmd: "summary", outcome: "ok", durationMs: 1 }).event?.plugin, "craft-usage");
+    const defaultWrite = recordTrace({ plugin: "craft-usage", cmd: "summary", outcome: "ok", durationMs: 1 });
+    assert.equal(defaultWrite.event?.plugin, "craft-usage");
+    assert.equal(path.dirname(defaultWrite.path!), path.join(tmp, ".craft_data", "runtime", "trace"));
+    assert.deepEqual(readTraces(), [defaultWrite.event]);
     assert.equal(pruneOldTraces(path.join(tmp, "missing")), 0);
     assert.equal(pruneOldTraces(primary, 30, now.getTime()), 0);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('task signals and trace reads include isolated fallback and read-only repo history', t => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-history-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  t.mock.method(os, 'tmpdir', () => tmp);
+  const repoRoot = path.join(tmp, 'repo');
+  const legacy = path.join(repoRoot, '.craft', 'tmp');
+  fs.mkdirSync(legacy, { recursive: true });
+  const traceDir = path.join(tmp, 'blocked');
+  fs.writeFileSync(traceDir, 'block');
+  const options = { traceDir, repoRoot, env: { SC_TASK_ID: 'job' } };
+  const input = { plugin: 'craft-super-code', cmd: 'verify', outcome: 'ok', durationMs: 1 } as const;
+  const first = recordTrace(input, options);
+  const name = path.basename(first.path!);
+  const old = { ...first.event, eventId: 'old', outcome: 'fail' };
+  fs.writeFileSync(path.join(legacy, name), JSON.stringify(old));
+  const second = recordTrace(input, options);
+  assert.equal(fs.readFileSync(path.join(legacy, name), 'utf8'), JSON.stringify(old));
+  assert.deepEqual(taskSignals(repoRoot, 'job', options).signals.verification.counts, { passes: 2, failures: 1 });
+  assert.deepEqual(new Set(readTraces(options).map(row => row.eventId)), new Set([first.event?.eventId, second.event?.eventId, 'old']));
+  assert.deepEqual(readTraces({ ...options, repoRoot: path.join(tmp, 'other') }), []);
 });
 
 test('shared task fingerprints are root-bound, opaque and preserve explicit attribution', t => {

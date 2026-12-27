@@ -24,6 +24,7 @@ test('task observations remain optional, workspace-bound and order independent',
     ['craft-slim', 'compress', { raw_chars: 250, saved_chars: 100 }],
     ['craft-slim', 'expand', { expanded_chars: 42 }],
     ['craft-datasec', 'PreToolUse', {}],
+    ['craft-datasec', 'PostToolUse', { decision: 'redacted' }],
     ['craft-datasec', 'PostToolUseFailure', { decision: 'stop_requested' }],
     ['craft-super-code', 'verify', {}],
     ['craft-super-code', 'classify', {}],
@@ -47,7 +48,7 @@ test('task observations remain optional, workspace-bound and order independent',
   const before = read();
   assert.equal(before.incomplete, false);
   assert.deepEqual(before.signals.verification.counts, { passes: 1, failures: 1 });
-  assert.deepEqual(before.signals.protection.counts, { denials: 1, stopRequests: 1 });
+  assert.deepEqual(before.signals.protection.counts, { denials: 1, stopRequests: 1, redactions: 1 });
   assert.deepEqual(before.signals.compression.counts, { rawChars: 250, savedChars: 100, expansions: 1, expandedChars: 42 });
   assert.deepEqual(before.signals.recall.counts, { displayed: 3, adoptions: 1 });
   assert.equal(before.signals.impact.counts!.callers, 2);

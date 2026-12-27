@@ -7,7 +7,7 @@ const fields = {
   recall: ['displayed', 'adoptions'],
   impact: ['callers', 'truncated'],
   compression: ['rawChars', 'savedChars', 'expansions', 'expandedChars'],
-  protection: ['denials', 'stopRequests'],
+  protection: ['denials', 'stopRequests', 'redactions'],
   verification: ['passes', 'failures'],
   usage: ['matched', 'inputTokens', 'outputTokens', 'reworkInputTokens'],
 };
@@ -152,6 +152,7 @@ export function collectSignals(root: string, taskId: string, dirs: string[], pro
               case 'craft-datasec':
                 add('protection', 'denials', Number(event.outcome === 'denied'));
                 add('protection', 'stopRequests', Number(m.decision === 'stop_requested'));
+                add('protection', 'redactions', Number(m.decision === 'redacted'));
                 break;
               case 'craft-super-code':
                 if (event.cmd === 'verify') add('verification', event.outcome === 'ok' ? 'passes' : 'failures', 1);

@@ -1,10 +1,14 @@
-import { taskHash } from '../src/task-signals.ts';
+import { taskHash, recordTrace } from '../src/trace.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { execFileSync, spawnSync } from 'node:child_process';
+
+function isolatedEnv(root: string) {
+  return { HOME: root, USERPROFILE: root, TMPDIR: root, TEMP: root, TMP: root, NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE };
+}
 
 test('doctor distinguishes shared hooks, duplicate plugins and mixed releases per host', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-conflicts-'));
@@ -18,13 +22,13 @@ test('doctor distinguishes shared hooks, duplicate plugins and mixed releases pe
     return root;
   };
   const inspect = (...roots: string[]) => JSON.parse(execFileSync(process.execPath,
-    [path.join(import.meta.dirname, '../doctor.mjs'), 'codex', ...roots], { encoding: 'utf8' }));
+    [path.join(import.meta.dirname, '../doctor.mjs'), 'codex', ...roots], { cwd: dir, encoding: 'utf8', env: isolatedEnv(dir) }));
   const first = plugin('one', '1');
   const second = plugin('two', '1');
   for (const custom of [{ CRAFT_DATASEC_BLOCK_SHELL: '1' }, { CRAFT_SHELL_REWRITER: 'external' }, { CRAFT_SLIM: 'off' }]) {
     const result = JSON.parse(execFileSync(process.execPath,
       [path.join(import.meta.dirname, '../doctor.mjs'), 'codex', first], {
-        encoding: 'utf8', env: { NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE, ...custom, HOME: dir, SC_TASK_ID: 'sample' },
+        cwd: dir, encoding: 'utf8', env: { ...isolatedEnv(dir), ...custom, SC_TASK_ID: 'sample' },
       }));
     assert.equal(result.slimRewriteDisabled, true);
     assert.equal(result.collaboration.signals.recall.source, 'unknown');
@@ -42,8 +46,10 @@ test('doctor distinguishes shared hooks, duplicate plugins and mixed releases pe
 });
 
 test('doctor separates local hook observations from host trust and enforcement', t => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-runtime-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-runtime-'));
+  t.after(() => fs.rmSync(sandbox, { recursive: true, force: true }));
+  const root = path.join(fs.realpathSync(sandbox), 'repo');
+  t.mock.method(os, 'tmpdir', () => sandbox);
   for (const sub of ['.codex-plugin', '.claude-plugin', 'hooks', 'bin', '.craft/tmp']) {
     fs.mkdirSync(path.join(root, sub), { recursive: true });
   }
@@ -55,7 +61,7 @@ test('doctor separates local hook observations from host trust and enforcement',
   };
   const run = (host: string, trace = 'on', traceDir = root, task = '') => JSON.parse(execFileSync(process.execPath,
     [path.join(import.meta.dirname, '../doctor.mjs'), host, root], {
-      cwd: root, encoding: 'utf8', env: { NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE, HOME: root, CRAFT_TRACE_DIR: traceDir, CRAFT_TRACE: trace, SC_TASK_ID: task },
+      cwd: root, encoding: 'utf8', env: { ...isolatedEnv(sandbox), CRAFT_TRACE_DIR: traceDir, CRAFT_TRACE: trace, SC_TASK_ID: task },
     })).reports[0];
   plugin('codex', 'craft-datasec', ['UserPromptSubmit', 'PreToolUse']);
   plugin('claude', 'craft-context', ['UserPromptSubmit']);
@@ -89,11 +95,17 @@ test('doctor separates local hook observations from host trust and enforcement',
   assert.deepEqual(result.runtime.unobserved, ['PreToolUse']);
   assert.ok(!JSON.stringify(result).includes('privateMarker'));
   assert.equal(run('codex', 'off').runtime.source, 'disabled');
-  const fallback = path.join(root, '.craft/tmp/trace-' + at.slice(0, 10) + '.jsonl');
-  fs.writeFileSync(fallback, JSON.stringify({ ...base, plugin: 'craft-context', host: 'claude', cmd: 'hook-recall' }));
+  const legacy = path.join(root, '.craft/tmp/trace-' + at.slice(0, 10) + '.jsonl');
+  fs.writeFileSync(legacy, JSON.stringify({ ...base, plugin: 'craft-context', host: 'claude', cmd: 'hook-recall' }));
   const context = run('claude');
   assert.equal(context.runtime.latest[0].event, 'UserPromptSubmit');
   assert.match(context.runtime.nextStep, /Claude/u);
+  fs.unlinkSync(legacy);
+  const recorded = recordTrace({ repoRoot: root, plugin: 'craft-context', host: 'claude', cmd: 'hook-recall', outcome: 'ok', durationMs: 1 },
+    { traceDir: file, env: {} });
+  assert.equal(recorded.written, true);
+  assert.equal(fs.existsSync(legacy), false);
+  assert.deepEqual(run('claude').runtime.latest, [{ event: 'UserPromptSubmit', outcome: 'ok', at: recorded.event!.at }]);
   assert.equal(run('codex', 'on', root, 'target').runtime.source, 'no-match');
   const hash = taskHash(fs.realpathSync(root), 'target');
   fs.appendFileSync(file, JSON.stringify({ ...base, metrics: { task_hash: hash } }) + '\n');
@@ -131,7 +143,7 @@ test('doctor handles host defaults, broken manifests and unusable hook binaries'
     const result = spawnSync(process.execPath, [script, ...args], {
       cwd: root,
       encoding: 'utf8',
-      env: { HOME: root, CRAFT_TRACE: 'off', ...env, NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE },
+      env: { ...isolatedEnv(root), CRAFT_TRACE: 'off', ...env },
     });
     assert.equal(result.status, status, result.stderr);
     return JSON.parse(result.stdout).reports[0];
@@ -142,12 +154,37 @@ test('doctor handles host defaults, broken manifests and unusable hook binaries'
   const manifest = path.join(meta, 'plugin.json');
   fs.writeFileSync(manifest, '{');
   assert.equal(run(1, env, '', root).error, 'invalid manifest');
-  fs.writeFileSync(manifest, JSON.stringify({ name: 'craft-datasec', version: '1' }));
-  const file = path.join(hooks, 'codex-hooks.json');
-  fs.writeFileSync(file, JSON.stringify({ hooks: { PostToolUseFailure: ['bin/absent.mjs'] } }));
+  const plugin = { name: 'craft-datasec', version: '1', hooks: '.\\hooks\\declared.json' };
+  fs.writeFileSync(manifest, JSON.stringify({ ...plugin, hooks: '..\\outside.json' }));
+  assert.equal(run(1, env, '', root).error, 'invalid manifest');
+  fs.writeFileSync(manifest, JSON.stringify(plugin));
+  assert.equal(run(1, env, '', root).error, 'ENOENT');
+  const file = path.join(hooks, 'declared.json');
+  fs.writeFileSync(file, JSON.stringify({ hooks: { PostToolUseFailure: [
+    'bin/absent.mjs', { command: 'node "${PLUGIN_ROOT}\\bin\\absent.mjs"' },
+  ] } }));
   const failed = run(1, env, '', root);
   assert.deepEqual(failed.missing, ['bin/absent.mjs']);
   assert.ok(failed.gaps.includes('failure-output-replacement'));
-  fs.writeFileSync(path.join(bin, 'absent.mjs'), '', { mode: 0o600 });
-  assert.deepEqual(run(0, env, '', root).inaccessible, ['absent.mjs']);
+  fs.writeFileSync(manifest, JSON.stringify({ ...plugin, cli: [{ path: '.\\bin\\missing-cli.mjs' }] }));
+  fs.writeFileSync(file, JSON.stringify({ hooks: { PostToolUseFailure: [{ command: 'node "${PLUGIN_ROOT}\\bin\\absent.mjs"' }] } }));
+  assert.deepEqual(run(1, env, '', root).missing, ['bin/absent.mjs', 'bin/missing-cli.mjs']);
+  fs.writeFileSync(manifest, JSON.stringify(plugin));
+  // Windows ignores POSIX execute bits. A directory masquerading as a script is unusable everywhere.
+  const absent = path.join(bin, 'absent.mjs');
+  fs.mkdirSync(absent);
+  const unusable = run(0, env, '', root);
+  assert.deepEqual(unusable.inaccessible, ['absent.mjs']);
+  assert.equal(unusable.status, 'degraded');
+  fs.rmdirSync(absent);
+  fs.symlinkSync(path.join(bin, 'missing-target'), absent, 'file');
+  const broken = run(1, env, '', root);
+  assert.deepEqual(broken.missing, ['bin/absent.mjs']);
+  assert.deepEqual(broken.inaccessible, ['absent.mjs']);
+  fs.unlinkSync(absent);
+  fs.writeFileSync(absent, '', { mode: 0o600 });
+  const regular = run(0, env, '', root);
+  const requiresExecuteBit = process.platform !== 'win32';
+  assert.equal(regular.inaccessible.includes('absent.mjs'), requiresExecuteBit);
+  assert.equal(regular.inaccessible.length, Number(requiresExecuteBit));
 });

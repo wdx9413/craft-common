@@ -87,7 +87,7 @@ export function projectIdentity(root: string, binding?: string): ProjectIdentity
   try {
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
     const paths = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel'],
-      { cwd: root, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000 }).slice(0, -1).split('\n');
+      { cwd: root, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000 }).replace(/\r?\n$/u, '').split(/\r?\n/u);
     if (paths.length !== 2) throw Error('Ambiguous Git paths');
     [repository, worktree] = paths;
     gitVerified = true;

@@ -46,7 +46,7 @@ test("safePath stays inside the real project root", () => {
   assert.equal(safePath(directory, absolute), absolute);
 });
 
-test("safePath rejects links that escape the root", { skip: process.platform === "win32" ? "symlink creation requires privileges" : false }, () => {
+test("safePath rejects links that escape the root", () => {
   const directory = root(), outside = root();
   symlinkSync(outside, join(directory, "link"), "dir");
   assert.throws(() => safePath(directory, "link/new/file"), /escapes project root through a link/u);

@@ -30,7 +30,7 @@ test("context asset references resolve all supported identity fields", () => {
   assert.equal(procedure.index_id, "i");
   assert.equal(procedure.checkpoint_id, "cp");
   const node = contextAssetRef("codebase", { node_id: "n", record_version: 4, source_digest: "sd" }, { kind: "workspace", id: "w" });
-  assert.equal(node.scope.kind, "workspace");
+  assert.deepEqual(node.scope, { kind: "workspace", id: "w" });
   const history = contextAssetRef("history", { ref_id: "h", version: 5, content_version: 7, content_digest: "d" }, scope);
   assert.equal(history.content_version, 7);
   const state = contextAssetRef("state", { id: "st", version: 1, content: { a: 1 } }, { kind: "task", id: "t" });
@@ -93,6 +93,6 @@ test('knowledge discovery includes scoped rules and omits links and parent paths
   writeFileSync(join(root,'billing','AGENTS.md'),'billing');
   writeFileSync(join(root,'README.md'),'overview');
   symlinkSync(join(root,'README.md'),join(root,'AGENTS.md'));
-  assert.deepEqual(knowledgeEntries(root,['billing/index.ts','../outside','.']),['billing/AGENTS.md','README.md']);
+  assert.deepEqual(knowledgeEntries(root,['billing/index.ts','../outside','.']),[join('billing','AGENTS.md'),'README.md']);
   assert.deepEqual(knowledgeEntries(root,[],['billing','..']),['README.md','billing']);
 });

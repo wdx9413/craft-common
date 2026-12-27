@@ -7,12 +7,12 @@
  *   - Zero network, zero daemon, zero external dependencies.
  *   - Never records raw source code, raw prompts, or raw secrets — only
  *     structured counts, enums, latencies, and rule/event labels.
- *   - Writes daily-rotated JSONL to `~/.craft-traces/events-YYYY-MM-DD.jsonl`,
- *     automatically falling back to `<repo>/.craft/tmp/trace-YYYY-MM-DD.jsonl`
- *     when the home directory is read-only/sandboxed. Always fails open.
+ *   - Writes daily JSONL under `<CRAFT_DATA_DIR>/runtime/trace` (default
+ *     `~/.craft_data/runtime/trace`). Fallback is repo-scoped in the system
+ *     temp directory. Legacy repo traces are read-only. Always fails open.
  */
 import { collectSignals, taskHash, type UsageObservation } from './task-signals.ts';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -94,10 +94,27 @@ export function detectTraceHost(env: Record<string, string | undefined> = proces
 
 export function resolveTraceDirs(options: TraceOptions = {}): { readonly primaryDir: string; readonly fallbackDir: string | null } {
   const env = options.env ?? process.env;
-  const rawPrimary = options.traceDir ?? env.CRAFT_TRACE_DIR ?? path.join(os.homedir(), ".craft-traces");
-  const primaryDir = path.resolve(rawPrimary.startsWith("~/") ? path.join(os.homedir(), rawPrimary.slice(2)) : rawPrimary);
-  const fallbackDir = options.repoRoot ? path.join(path.resolve(options.repoRoot), ".craft", "tmp") : null;
-  return { primaryDir, fallbackDir };
+  const rawPrimary = options.traceDir?.trim() || env.CRAFT_TRACE_DIR?.trim() ||
+    path.join(env.CRAFT_DATA_DIR?.trim() || path.join(os.homedir(), ".craft_data"), "runtime", "trace");
+  const primaryDir = path.resolve(/^~[\\/]/u.test(rawPrimary) ? path.join(os.homedir(), rawPrimary.slice(2)) : rawPrimary);
+  if (!options.repoRoot) return { primaryDir, fallbackDir: null };
+
+  const repo = path.resolve(options.repoRoot);
+  const scope = createHash('sha256').update(repo).digest('hex').slice(0, 12);
+  const fallbackDir = path.resolve(os.tmpdir(), 'craft-data', 'runtime', 'trace', scope);
+  const relative = path.relative(repo, fallbackDir);
+  // TMPDIR can itself point inside the checkout.
+  const outside = path.isAbsolute(relative) || relative.split(path.sep)[0] === '..';
+  return { primaryDir, fallbackDir: outside ? fallbackDir : null };
+}
+
+/** Only the first directory uses events-*.jsonl. Never pass legacy paths to the writer. */
+export function resolveTraceReadDirs(options: TraceOptions): string[] {
+  const { primaryDir, fallbackDir } = resolveTraceDirs(options);
+  const dirs = [primaryDir];
+  if (fallbackDir) dirs.push(fallbackDir);
+  if (options.repoRoot) dirs.push(path.resolve(options.repoRoot, '.craft', 'tmp'));
+  return dirs;
 }
 
 function formatDayUtc(date: Date): string {
@@ -186,8 +203,7 @@ export function readTraces(options: ReadTracesOptions = {}): TraceEvent[] {
   const days = Math.max(1, options.days ?? 7);
   const nowMs = options.nowMs ?? Date.now();
   const sinceIso = new Date(nowMs - days * 86_400_000).toISOString();
-  const { primaryDir, fallbackDir } = resolveTraceDirs(options);
-  const dirs = fallbackDir && fallbackDir !== primaryDir ? [primaryDir, fallbackDir] : [primaryDir];
+  const dirs = new Set(resolveTraceReadDirs(options));
   const events: TraceEvent[] = [];
   const seen = new Set<string>();
 
@@ -232,7 +248,6 @@ export function readTraces(options: ReadTracesOptions = {}): TraceEvent[] {
 
 export function taskSignals(root: string, taskId: string, options: TraceOptions & { recentExpansionsOnly?: boolean } = {}, usage?: UsageObservation) {
   const env = options.env ?? process.env;
-  const { primaryDir, fallbackDir } = resolveTraceDirs({ ...options, repoRoot: root });
-  const dirs = String(env.CRAFT_TRACE).trim().toLowerCase() === 'off' ? [] : [primaryDir, fallbackDir!];
+  const dirs = String(env.CRAFT_TRACE).trim().toLowerCase() === 'off' ? [] : resolveTraceReadDirs({ ...options, repoRoot: root });
   return collectSignals(root, taskId, dirs, env.CRAFT_TASK_PROVIDERS ?? '{}', Date.now(), usage, env.CRAFT_TASK_GROUP, options.recentExpansionsOnly);
 }

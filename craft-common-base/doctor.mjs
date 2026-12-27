@@ -1,5 +1,5 @@
-import { taskHash } from './src/task-signals.ts';
-import { CRAFT_TRACE_SCHEMA, resolveTraceDirs, taskSignals } from './src/trace.ts';
+import { CRAFT_TRACE_SCHEMA, resolveTraceReadDirs, taskHash, taskSignals } from './src/trace.ts';
+import { safePath } from './src/workflow.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -33,12 +33,20 @@ function recentHooks() {
   const rows = [];
   if (String(process.env.CRAFT_TRACE).trim().toLowerCase() === 'off') return { rows, disabled: true };
   const repoRoot = process.cwd();
-  const { primaryDir, fallbackDir } = resolveTraceDirs({ repoRoot });
+  const dirs = resolveTraceReadDirs({ repoRoot });
   const task = process.env.SC_TASK_ID;
   const expected = task && taskHash(repoRoot, task, process.env.CRAFT_TASK_GROUP);
   const now = Date.now();
   let incomplete = false;
-  for (const [dir, prefix] of [[primaryDir, 'events'], [fallbackDir, 'trace']]) {
+  for (const [index, dir] of dirs.entries()) {
+    // Windows also returns ENOENT for a child of a regular file.
+    try {
+      if (!fs.statSync(dir).isDirectory()) throw new Error('Expected trace directory');
+    } catch (error) {
+      if (error.code !== 'ENOENT') incomplete = true;
+      continue;
+    }
+    const prefix = index ? 'trace' : 'events';
     for (const time of [now, now - day]) {
       const date = new Date(time).toISOString().slice(0, 10);
       const file = path.join(dir, prefix + '-' + date + '.jsonl');
@@ -95,13 +103,13 @@ function runtimeEvidence(host, name, events, evidence) {
 export function inspect(root, host, evidence = recentHooks) {
   const adapter = Object.hasOwn(adapters, host) && adapters[host];
   if (!adapter) return { host, status: 'unsupported' };
-  const read = (file) => JSON.parse(fs.readFileSync(path.join(root, file), 'utf8'));
+  const read = (file) => JSON.parse(fs.readFileSync(safePath(root, file.replaceAll('\\', '/')), 'utf8'));
   try {
-    const { name, version } = read(`${adapter[0]}/plugin.json`);
-    const hooks = fs.existsSync(path.join(root, adapter[1])) ? read(adapter[1]) : {};
+    const { name, version, hooks: hookFile, cli } = read(`${adapter[0]}/plugin.json`);
+    const hooks = hookFile !== undefined || fs.existsSync(path.join(root, adapter[1])) ? read(hookFile ?? adapter[1]) : {};
     const events = [...new Set(Object.values(hooks).flatMap((group) => Object.keys(group)))];
-    const missing = [...JSON.stringify(hooks).matchAll(/bin\/[\w-]+\.mjs/g)]
-      .map((match) => match[0]).filter((file) => !fs.existsSync(path.join(root, file)));
+    const references = JSON.stringify([hooks, cli]).replaceAll('\\\\', '/').match(/\bbin\/[\w.-]+\.mjs\b/gu);
+    const missing = [...new Set(references)].filter((file) => !fs.existsSync(path.join(root, file)));
     const prompt = host === 'antigravity' ? 'PreInvocation' : 'UserPromptSubmit';
     const required = {
       'craft-datasec': ['PreToolUse', 'PostToolUse', prompt, 'PostToolUseFailure'],
@@ -111,7 +119,12 @@ export function inspect(root, host, evidence = recentHooks) {
     }[name] ?? [];
     const binaries = fs.readdirSync(path.join(root, 'bin')).filter((file) => file.endsWith('.mjs'));
     const inaccessible = binaries.filter((file) => {
-      try { fs.accessSync(path.join(root, 'bin', file), fs.constants.R_OK | fs.constants.X_OK); return false; } catch { return true; }
+      try {
+        const target = path.join(root, 'bin', file);
+        if (!fs.statSync(target).isFile()) return true;
+        fs.accessSync(target, fs.constants.R_OK | fs.constants.X_OK);
+        return false;
+      } catch { return true; }
     });
     const gaps = required.filter((event) => !events.includes(event));
     if (name === 'craft-datasec' && events.includes('PostToolUseFailure')) gaps.push('failure-output-replacement');
