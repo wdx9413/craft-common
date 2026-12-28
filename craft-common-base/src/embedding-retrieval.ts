@@ -1,4 +1,4 @@
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { stableDigest } from "./digest.ts";
 import type { JsonObject } from "craft-common-store-local/store";
 import type { RetrievalPort, RetrievalHit, RetrievalExecution } from "./retrieval-contract.ts";
@@ -57,6 +57,7 @@ export class OpenAiCompatibleEmbeddingRetrievalPort implements RetrievalPort {
     let result: { hits: RetrievalHit[]; execution: RetrievalExecution };
     try {
       if (this.cachePath) {
+        const { DatabaseSync } = await import("node:sqlite");
         database = new DatabaseSync(this.cachePath);
         database.exec("PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS embeddings (key TEXT PRIMARY KEY, vector TEXT NOT NULL, touched INTEGER NOT NULL)");
         for (const cacheKey of new Set(cacheKeys)) {
