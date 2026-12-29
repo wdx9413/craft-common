@@ -1,0 +1,23 @@
+craft-common-base/src/task-signals.ts
+  s_6d4a148ee65d2e::t_01c649c015137a 1,4,20-42,51-213,278-279,284-313,316-317,322,329,339,380
+craft-common-base/src/trace.ts
+  s_6d4a148ee65d2e::t_df0f5d9e6e76f1 14,129,131-132,185,188-191,195-198
+craft-common-base/tests/task-signals.test.ts
+  s_6d4a148ee65d2e::t_9c2a4059698bd1 201-226
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.10",
+  "base_commit_sha": "d387fe259d8e10446df02b5dcb7f9bea6611dc79",
+  "prompts": {},
+  "sessions": {
+    "s_6d4a148ee65d2e": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "b9b02824-6098-41ba-8c15-2155c6a1a377",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "weidongxuan <weidongxuan@didiglobal.com>"
+    }
+  }
+}
