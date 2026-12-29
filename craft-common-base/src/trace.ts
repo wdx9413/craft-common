@@ -11,7 +11,7 @@
  *     `~/.craft_data/runtime/trace`). Fallback is repo-scoped in the system
  *     temp directory. Legacy repo traces are read-only. Always fails open.
  */
-import { collectSignals, taskHash, type UsageObservation } from './task-signals.ts';
+import { collectSignals, taskHash, updateDailySummary, type UsageObservation } from './task-signals.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from "node:fs";
 import os from "node:os";
@@ -126,9 +126,10 @@ export function pruneOldTraces(dir: string, retentionDays = DEFAULT_TRACE_RETENT
   let removed = 0;
   try {
     for (const name of fs.readdirSync(dir)) {
-      const m = /^(?:events|trace)-(\d{4}-\d{2}-\d{2})\.jsonl$/u.exec(name);
+      const m = /^(?:(?:events|trace)-(\d{4}-\d{2}-\d{2})\.jsonl|summary-(\d{4}-\d{2}-\d{2})\.json)$/u.exec(name);
       if (!m) continue;
-      const fileMs = Date.parse(`${m[1]}T00:00:00.000Z`);
+      const dayStr = m[1] || m[2];
+      const fileMs = Date.parse(`${dayStr}T00:00:00.000Z`);
       if (fileMs < cutoffMs) {
         fs.rmSync(path.join(dir, name), { force: true });
         removed += 1;
@@ -181,13 +182,20 @@ export function recordTrace(input: RecordTraceInput, options: TraceOptions = {})
   const retentionDays = options.retentionDays ?? (Number.isFinite(envRetention) && envRetention > 0 ? envRetention : DEFAULT_TRACE_RETENTION_DAYS);
   const { primaryDir, fallbackDir } = resolveTraceDirs({ ...options, repoRoot });
   const line = JSON.stringify(event);
+  const appendedBytes = Buffer.byteLength(`${line}\n`, "utf8");
 
   const primaryWritten = appendJsonl(primaryDir, `events-${day}.jsonl`, line, retentionDays, now.getTime());
-  if (primaryWritten) return { written: true, path: primaryWritten, event };
+  if (primaryWritten) {
+    try { updateDailySummary(primaryDir, day, primaryWritten, event, appendedBytes); } catch { /* fail open */ }
+    return { written: true, path: primaryWritten, event };
+  }
 
   if (fallbackDir) {
     const fallbackWritten = appendJsonl(fallbackDir, `trace-${day}.jsonl`, line, retentionDays, now.getTime());
-    if (fallbackWritten) return { written: true, path: fallbackWritten, event };
+    if (fallbackWritten) {
+      try { updateDailySummary(fallbackDir, day, fallbackWritten, event, appendedBytes); } catch { /* fail open */ }
+      return { written: true, path: fallbackWritten, event };
+    }
   }
 
   return { written: false, path: null, event };
