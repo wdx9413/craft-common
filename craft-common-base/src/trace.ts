@@ -11,6 +11,7 @@
  *     `~/.craft_data/runtime/trace`). Fallback is repo-scoped in the system
  *     temp directory. Legacy repo traces are read-only. Always fails open.
  */
+import { linkEvent } from './trace-link.ts';
 import { collectSignals, taskHash, updateDailySummary, type UsageObservation } from './task-signals.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from "node:fs";
@@ -45,6 +46,7 @@ export type TraceOutcome =
 export type TraceMetricValue = string | number | boolean | readonly string[];
 
 export interface TraceEvent {
+  readonly link?: ReturnType<typeof linkEvent>['link'];
   readonly eventId?: string;
   readonly schema: typeof CRAFT_TRACE_SCHEMA;
   readonly at: string;
@@ -58,6 +60,8 @@ export interface TraceEvent {
 }
 
 export interface RecordTraceInput {
+  readonly sessionId?: string;
+  readonly taskId?: string | null;
   readonly plugin: TracePlugin;
   readonly cmd: string;
   readonly outcome: TraceOutcome;
@@ -162,19 +166,19 @@ export function recordTrace(input: RecordTraceInput, options: TraceOptions = {})
 
   const now = input.now ?? new Date();
   const repoRoot = input.repoRoot ?? options.repoRoot;
+  const eventId = randomUUID();
+  const host = input.host ?? detectTraceHost(env);
   const event: TraceEvent = {
-    eventId: randomUUID(),
+    eventId,
     schema: CRAFT_TRACE_SCHEMA,
     at: now.toISOString(),
     plugin: input.plugin,
     cmd: input.cmd,
-    host: input.host ?? detectTraceHost(env),
+    host,
     repo: repoRoot ? path.basename(path.resolve(repoRoot)) : "(unknown)",
     duration_ms: Math.max(0, Math.round(input.durationMs)),
     outcome: input.outcome,
-    metrics: repoRoot && env.SC_TASK_ID && (env.CRAFT_TASK_GROUP?.trim() || !input.metrics?.task_hash)
-      ? { ...input.metrics, task_hash: taskHash(repoRoot, env.SC_TASK_ID, env.CRAFT_TASK_GROUP) }
-      : input.metrics ?? {},
+    ...linkEvent(input, env, repoRoot, host, eventId),
   };
 
   const day = formatDayUtc(now);
@@ -202,6 +206,7 @@ export function recordTrace(input: RecordTraceInput, options: TraceOptions = {})
 }
 
 export interface ReadTracesOptions extends TraceOptions {
+  readonly diagnostics?: { malformed:number; duplicates:number; unavailable:number };
   readonly days?: number;
   readonly plugin?: TracePlugin | "all";
   readonly nowMs?: number;
@@ -211,6 +216,7 @@ export function readTraces(options: ReadTracesOptions = {}): TraceEvent[] {
   const days = Math.max(1, options.days ?? 7);
   const nowMs = options.nowMs ?? Date.now();
   const sinceIso = new Date(nowMs - days * 86_400_000).toISOString();
+  const diagnostics = options.diagnostics;
   const dirs = new Set(resolveTraceReadDirs(options));
   const events: TraceEvent[] = [];
   const seen = new Set<string>();
@@ -219,14 +225,18 @@ export function readTraces(options: ReadTracesOptions = {}): TraceEvent[] {
     let files: string[];
     try {
       files = fs.readdirSync(dir).filter((name) => /^(?:events|trace)-\d{4}-\d{2}-\d{2}\.jsonl$/u.test(name)).sort();
-    } catch {
+    } catch (err) {
+      if (diagnostics && (err as NodeJS.ErrnoException).code !== 'ENOENT') diagnostics.unavailable++;
       continue;
     }
     for (const file of files) {
       let raw: string;
       try {
-        raw = fs.readFileSync(path.join(dir, file), "utf8");
+        const source = path.join(dir,file);
+        if (!fs.lstatSync(source).isFile()) throw Error('Not a file');
+        raw = fs.readFileSync(source, "utf8");
       } catch {
+        if (diagnostics) diagnostics.unavailable++;
         continue;
       }
       for (const line of raw.split(/\r?\n/u)) {
@@ -235,16 +245,22 @@ export function readTraces(options: ReadTracesOptions = {}): TraceEvent[] {
         try {
           const parsed = JSON.parse(trimmed) as TraceEvent;
           if (parsed.schema !== CRAFT_TRACE_SCHEMA) continue;
-          if (parsed.at < sinceIso) continue;
+          if (!parsed.metrics || typeof parsed.metrics !== 'object' || typeof parsed.at !== 'string' ||
+              !Number.isFinite(Date.parse(parsed.at)) || !Number.isFinite(parsed.duration_ms) || parsed.duration_ms < 0)
+            throw Error('Invalid trace');
+          if (parsed.at < sinceIso || Date.parse(parsed.at)>nowMs) continue;
           if (options.plugin && options.plugin !== "all" && parsed.plugin !== options.plugin) continue;
           if (typeof parsed.eventId === 'string') {
             const key = JSON.stringify([parsed.plugin, parsed.eventId]);
-            if (seen.has(key)) continue;
+            if (seen.has(key)) {
+              if (diagnostics) diagnostics.duplicates++;
+              continue;
+            }
             seen.add(key);
           }
           events.push(parsed);
         } catch {
-          // ignore corrupted line
+          if (diagnostics) diagnostics.malformed++;
         }
       }
     }

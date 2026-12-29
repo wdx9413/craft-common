@@ -189,3 +189,36 @@ test('shared task fingerprints are root-bound, opaque and preserve explicit attr
   assert.equal(record('A', { task_hash: 'a'.repeat(24) }), 'a'.repeat(24));
   assert.ok(!JSON.stringify(readTraces({ traceDir })).includes('fixture-id'));
 });
+
+test('links isolate task, session and run and keep ambient credentials out of traces', t => {
+  const traceDir = fs.mkdtempSync(path.join(os.tmpdir(),'scope-'));
+  t.after(()=>fs.rmSync(traceDir,{recursive:true}));
+  const env = {SC_TASK_ID:'private-task',SC_SESSION_ID:'private-session',CRAFT_RUN_ID:'private-run',
+    CRAFT_GOAL_ID:'private-goal',CRAFT_ENV_DIGEST:'f'.repeat(64)};
+  const input = {plugin:'craft-context',cmd:'use',durationMs:2,outcome:'ok',repoRoot:traceDir} as const;
+  const a = recordTrace(input,{traceDir,env});
+  const b = recordTrace({...input,host:'claude'},{traceDir,env});
+  assert.equal(a.event!.link!.traceId,b.event!.link!.traceId);
+  assert.notEqual(a.event!.link!.session,b.event!.link!.session);
+  assert.notEqual(a.event!.link!.spanId,b.event!.link!.spanId);
+  assert.equal(a.event!.link!.environment,env.CRAFT_ENV_DIGEST);
+  assert.doesNotMatch(JSON.stringify(a.event),/private-/);
+  const run = recordTrace(input,{traceDir,env:{...env,CRAFT_RUN_ID:'new'}});
+  assert.notEqual(run.event!.link!.run,a.event!.link!.run);
+  const session = recordTrace({...input,taskId:null},{traceDir,env}).event!;
+  assert.equal(session.link!.binding,'session');
+  assert.equal(session.metrics.task_hash,undefined);
+  const conflict = recordTrace({...input,sessionId:'another'},{traceDir,env}).event!;
+  assert.equal(conflict.link!.binding,'conflict');
+  assert.equal(conflict.metrics.task_hash,undefined);
+  const codex = recordTrace({...input,sessionId:'other'}, {traceDir,env:{SC_TASK_ID:'t',CODEX_THREAD_ID:'native'}});
+  assert.equal(codex.event!.link!.binding,'conflict');
+  assert.equal(codex.event!.metrics.task_hash,undefined);
+  const parent = '00-'+'1'.repeat(32)+'-'+'2'.repeat(16)+'-01';
+  assert.equal(recordTrace(input,{traceDir,env:{...env,CRAFT_TRACEPARENT:parent}}).event!.link!.parentSpanId,'2'.repeat(16));
+  fs.appendFileSync(a.path!, JSON.stringify(a.event)+'\ninvalid\n'+JSON.stringify({...a.event,at:1})+'\n');
+  fs.symlinkSync(a.path!,path.join(traceDir,'trace-2020-01-01.jsonl'));
+  const diagnostics={duplicates:0,unavailable:0,malformed:0};
+  assert.equal(readTraces({traceDir,diagnostics}).length,7);
+  assert.deepEqual(diagnostics,{duplicates:1,unavailable:1,malformed:2});
+});
