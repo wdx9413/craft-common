@@ -198,3 +198,29 @@ test('recent expansion advice requires unique successful local receipts within 2
   assert.equal(read().incomplete, true);
   assert.equal(taskSignals(root, 'case', { ...options, recentExpansionsOnly: false }).windowDays, 7);
 });
+
+test('daily summary sidecar enables O(1) reads and >1 MiB JSONL files stream without throwing', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'craft-signals-large-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const traceDir = path.join(root, 'trace');
+  const now = new Date('2026-12-29T12:00:00.000Z');
+  const options = { traceDir, env: { SC_TASK_ID: 'big-task' } };
+  recordTrace({ plugin: 'craft-super-code', cmd: 'verify', outcome: 'ok', durationMs: 5, repoRoot: root, now }, options);
+  recordTrace({ plugin: 'craft-context', cmd: 'hook-recall', outcome: 'ok', durationMs: 2, repoRoot: root, metrics: { displayed_count: 3 }, now }, options);
+  const summaryFile = path.join(traceDir, 'summary-2026-12-29.json');
+  assert.equal(fs.existsSync(summaryFile), true);
+  const fast = collectSignals(root, 'big-task', [traceDir], '{}', now.getTime());
+  assert.equal(fast.incomplete, false);
+  assert.deepEqual(fast.signals.verification, { source: 'trace', counts: { passes: 1 } });
+  assert.deepEqual(fast.signals.recall, { source: 'trace', counts: { displayed: 3 } });
+
+  // Grow JSONL beyond the legacy 1 MiB cap without updating sidecar -> must stream cleanly without incomplete/throw
+  const jsonlFile = path.join(traceDir, 'events-2026-12-29.jsonl');
+  const filler = JSON.stringify({ schema: 'craft.trace.v1', at: now.toISOString(), plugin: 'craft-usage', cmd: 'noop', host: 'cli', repo: 'r', duration_ms: 0, outcome: 'ok', metrics: { pad: 'x'.repeat(2000) } }) + '\n';
+  fs.appendFileSync(jsonlFile, filler.repeat(600)); // > 1.2 MiB
+  assert.ok(fs.statSync(jsonlFile).size > 1048576);
+  const streamed = collectSignals(root, 'big-task', [traceDir], '{}', now.getTime());
+  assert.equal(streamed.incomplete, false);
+  assert.deepEqual(streamed.signals.verification, { source: 'trace', counts: { passes: 1 } });
+  assert.deepEqual(streamed.signals.recall, { source: 'trace', counts: { displayed: 3 } });
+});
